@@ -1,13 +1,24 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import * as THREE from "three";
 import { bindGlance, glance } from "@/fidget/glance";
 import { onSurvey, surveySource, surveyStream } from "@/fidget/survey";
-import { EYE, LIVE_FIT, LIVE_FOV, currentSurfaces, sceneLocked, sceneStatus, type Escapee, type Surf } from "@/fidget/outside";
-import { finishOf, probeImage } from "@/fidget/cameralight";
-import { pickOutside, placeOutside } from "@/fidget/lens";
+import {
+  EYE,
+  LIVE_FIT,
+  LIVE_FOV,
+  currentSurfaces,
+  sceneLocked,
+  sceneStatus,
+  surfacesVersion,
+  type Escapee,
+  type Surf,
+} from "@/fidget/outside";
+import { probeImage } from "@/fidget/cameralight";
+import { computeOutsideFlick, pickOutside, placeOutside } from "@/fidget/lens";
 import { detectDevice } from "@/fidget/quality";
-import { createWorld, step, type World } from "@/fidget/sim";
+import { createShapeMaterial, sharedGeometry } from "@/fidget/shapes";
+import { createWorld, step, stepCameraDrops, type World } from "@/fidget/sim";
 import { tilt } from "@/fidget/tilt";
 
 function poseCamera(
@@ -18,7 +29,11 @@ function poseCamera(
   zee: THREE.Vector3,
   mode: "camera" | "off",
 ) {
-  cam.fov = (LIVE_FOV * 180) / Math.PI;
+  const targetFov = (LIVE_FOV * 180) / Math.PI;
+  if (Math.abs(cam.fov - targetFov) > 0.01) {
+    cam.fov = targetFov;
+    cam.updateProjectionMatrix();
+  }
   cam.position.set(EYE.x, EYE.y, EYE.z);
   if (mode === "camera" && glance.active) {
     euler.set(glance.beta, glance.alpha, -glance.gamma, "YXZ");
@@ -32,7 +47,6 @@ function poseCamera(
     euler.set(-0.62, 0, 0, "YXZ");
     cam.quaternion.setFromEuler(euler);
   }
-  cam.updateProjectionMatrix();
 }
 
 function shadeMap() {
@@ -53,7 +67,7 @@ function shadeMap() {
 }
 
 function supportUnder(body: Escapee, surfs: Surf[]) {
-  const rad = Math.max(0.02, body.r * Math.max(0.2, body.scale) * LIVE_FIT);
+  const rad = Math.max(0.024, body.r * Math.max(0.22, body.scale) * LIVE_FIT);
   let top = 0;
   let found = false;
   for (const surf of surfs) {
@@ -99,11 +113,11 @@ function GroundShade({ body, surfs, map }: { body: Escapee; surfs: Surf[]; map: 
       return;
     }
     const gap = Math.max(0, body.y - hit.rad - hit.top);
-    node.visible = gap < 1.6;
+    node.visible = gap < 2.2;
     node.position.set(body.x, hit.top + 0.01, body.z);
-    const spread = hit.rad * (1.45 + Math.min(1.4, gap) * 1.15);
+    const spread = hit.rad * (1.45 + Math.min(1.6, gap) * 1.15);
     node.scale.set(spread * 2.1, spread * 1.7, 1);
-    material.opacity = Math.max(0.04, 0.78 * Math.exp(-gap * 2.2));
+    material.opacity = Math.max(0.04, 0.78 * Math.exp(-gap * 2.0));
   });
   return (
     <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
@@ -115,45 +129,37 @@ function GroundShade({ body, surfs, map }: { body: Escapee; surfs: Surf[]; map: 
 
 function Fallen({ body, software }: { body: Escapee; software: boolean }) {
   const ref = useRef<THREE.Group>(null);
-  const finish = finishOf(body.kind);
-  const geom = useMemo(() => {
-    const r = body.r;
-    if (body.tag === "cube") return new THREE.BoxGeometry(r * 1.5, r * 1.5, r * 1.5);
-    if (body.tag === "cylinder") return new THREE.CylinderGeometry(r * 0.72, r * 0.72, r * 1.6, 16);
-    if (body.tag === "cone") return new THREE.ConeGeometry(r, r * 1.6, 16);
-    if (body.tag === "capsule") return new THREE.CapsuleGeometry(r * 0.45, r * 1.1, 4, 10);
-    if (body.tag === "torus" || body.tag === "lathe") return new THREE.TorusGeometry(r * 0.8, r * 0.22, 8, 16);
-    if (body.tag === "path") return new THREE.TorusGeometry(r * 0.75, r * 0.12, 8, 14, Math.PI);
-    return new THREE.SphereGeometry(r, 18, 14);
-  }, [body.r, body.tag]);
-  useEffect(() => () => geom.dispose(), [geom]);
+  // Shared unit-radius geometry from shapes.ts (do not dispose per instance)
+  const geom = useMemo(() => sharedGeometry(body.kind, false, software), [body.kind, software]);
+  const mat = useMemo(
+    () => createShapeMaterial(body.kind, body.color, body.r * LIVE_FIT, false, software),
+    [body.kind, body.color, body.r, software],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+
   useFrame(() => {
     const node = ref.current;
     if (!node) return;
     node.position.set(body.x, body.y, body.z);
     node.rotation.set(body.rx, body.ry, body.rz);
-    node.scale.setScalar(Math.max(0.2, body.scale) * LIVE_FIT);
+    node.scale.setScalar(body.r * Math.max(0.22, body.scale) * LIVE_FIT);
   });
   return (
     <group ref={ref}>
-      <mesh geometry={geom} castShadow receiveShadow>
-        <meshPhysicalMaterial
-          color={body.color}
-          roughness={finish.rough}
-          metalness={finish.metal}
-          transmission={software ? 0 : finish.glass * 0.85}
-          thickness={0.22}
-          ior={1.5}
-          envMapIntensity={finish.metal > 0.5 ? 1.65 : 0.95}
-          clearcoat={finish.metal > 0.4 ? 0.45 : finish.glass > 0 ? 0.2 : 0}
-          clearcoatRoughness={finish.rough}
-        />
-      </mesh>
+      <mesh geometry={geom} material={mat} castShadow={!software} receiveShadow={!software} />
     </group>
   );
 }
 
-function CameraLight({ software, target }: { software: boolean; target: THREE.Object3D }) {
+function CameraLight({
+  software,
+  target,
+  videoRef,
+}: {
+  software: boolean;
+  target: THREE.Object3D;
+  videoRef: RefObject<HTMLVideoElement | null>;
+}) {
   const { gl, scene } = useThree();
   const amb = useRef<THREE.AmbientLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
@@ -170,8 +176,10 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
     mesh: THREE.Mesh;
     tex: THREE.VideoTexture | null;
     target: THREE.WebGLRenderTarget | null;
-    at: number;
+    probeAt: number;
+    pmremAt: number;
   } | null>(null);
+
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl);
     const envScene = new THREE.Scene();
@@ -180,20 +188,32 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
       new THREE.MeshBasicMaterial({ side: THREE.BackSide }),
     );
     envScene.add(mesh);
-    env.current = { pmrem, scene: envScene, mesh, tex: null, target: null, at: 0 };
+    env.current = { pmrem, scene: envScene, mesh, tex: null, target: null, probeAt: 0, pmremAt: 0 };
     return () => {
       const rig = env.current;
       if (scene.environment && rig?.target && scene.environment === rig.target.texture) scene.environment = null;
       rig?.target?.dispose();
       rig?.tex?.dispose();
+      if (rig) {
+        rig.mesh.geometry.dispose();
+        const mat = rig.mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat.dispose();
+      }
       pmrem.dispose();
       envScene.clear();
       env.current = null;
     };
   }, [gl, scene]);
+
   useFrame(() => {
-    const video = document.querySelector("video");
-    if (!(video instanceof HTMLVideoElement) || video.readyState < 2 || video.videoWidth < 2) return;
+    const rig = env.current;
+    const video = videoRef.current;
+    if (!rig || !video || video.readyState < 2 || video.videoWidth < 2) return;
+    const now = performance.now();
+    if (now - rig.probeAt < 100) return;
+    rig.probeAt = now;
+
     const ctx = scratch.ctx;
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, scratch.canvas.width, scratch.canvas.height);
@@ -204,19 +224,18 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
       return;
     }
     amb.current?.color.setRGB(probe.ar, probe.ag, probe.ab);
-    if (amb.current) amb.current.intensity = 0.1 + probe.lum * 0.95;
+    if (amb.current) amb.current.intensity = 0.12 + probe.lum * 0.95;
     hemi.current?.color.setRGB(probe.kr, probe.kg, probe.kb);
     hemi.current?.groundColor.setRGB(probe.gr, probe.gg, probe.gb);
-    if (hemi.current) hemi.current.intensity = 0.18 + probe.lum * 0.75;
+    if (hemi.current) hemi.current.intensity = 0.2 + probe.lum * 0.75;
     if (sun.current) {
       sun.current.position.set(EYE.x + probe.lx * 4.4, EYE.y + probe.ly * 3.6, EYE.z + probe.lz * 2.4);
       sun.current.color.setRGB(Math.min(1, probe.kr + 0.12), Math.min(1, probe.kg + 0.12), Math.min(1, probe.kb + 0.12));
-      sun.current.intensity = 0.3 + probe.lum * 2.6;
+      sun.current.intensity = 0.32 + probe.lum * 2.6;
       sun.current.target = target;
     }
-    scene.environmentIntensity = 0.4 + probe.lum * 1.25;
-    const rig = env.current;
-    if (!rig) return;
+    scene.environmentIntensity = 0.45 + probe.lum * 1.25;
+
     if (!rig.tex) {
       const tex = new THREE.VideoTexture(video);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -227,18 +246,18 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
         material.needsUpdate = true;
       }
     }
-    const now = performance.now();
-    if (now - rig.at < 480) return;
-    rig.at = now;
+    if (now - rig.pmremAt < 480) return;
+    rig.pmremAt = now;
     try {
       const next = rig.pmrem.fromScene(rig.scene, 0.1);
       if (rig.target) rig.target.dispose();
       rig.target = next;
       scene.environment = next.texture;
     } catch {
-      rig.at = now;
+      rig.pmremAt = now;
     }
   });
+
   return (
     <>
       <ambientLight ref={amb} intensity={0.45} />
@@ -253,10 +272,10 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
         shadow-mapSize-height={1024}
         shadow-camera-near={0.4}
         shadow-camera-far={16}
-        shadow-camera-left={-3.2}
-        shadow-camera-right={3.2}
-        shadow-camera-top={3.2}
-        shadow-camera-bottom={-3.2}
+        shadow-camera-left={-4}
+        shadow-camera-right={4}
+        shadow-camera-top={4}
+        shadow-camera-bottom={-4}
         shadow-bias={-0.0005}
         shadow-normalBias={0.02}
       />
@@ -264,6 +283,7 @@ function CameraLight({ software, target }: { software: boolean; target: THREE.Ob
   );
 }
 
+/** Drag or flick any item in the camera view across or onto any mapped surface in any direction. */
 function Grabber({ world }: { world: World }) {
   const { gl, camera } = useThree();
   const grab = useRef<{
@@ -279,10 +299,13 @@ function Grabber({ world }: { world: World }) {
     lastT: number;
     u: number;
     v: number;
+    du: number;
+    dv: number;
     vx: number;
     vy: number;
     vz: number;
   } | null>(null);
+
   useEffect(() => {
     const canvas = gl.domElement;
     const point = (event: PointerEvent) => {
@@ -313,6 +336,8 @@ function Grabber({ world }: { world: World }) {
         lastT: performance.now(),
         u: at.u,
         v: at.v,
+        du: 0,
+        dv: 0,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -322,17 +347,21 @@ function Grabber({ world }: { world: World }) {
       const state = grab.current;
       if (!state || event.pointerId !== state.pointerId) return;
       state.moved = Math.hypot(event.clientX - state.startX, event.clientY - state.startY);
-      if (state.mode === "hold" && state.moved > 18) state.mode = "flick";
+      if (state.mode === "hold" && state.moved > 14) state.mode = "flick";
       if (state.mode !== "flick") return;
       const toy = (world.escaped ?? []).find((item) => item.i === state.i);
       if (!toy) return;
       const at = point(event);
-      placeOutside(toy, at.u, at.v, at.aspect);
       const now = performance.now();
       const span = Math.max(0.016, (now - state.lastT) / 1000);
+      const du = (at.u - state.u) / span;
+      const dv = (at.v - state.v) / span;
+      placeOutside(toy, at.u, at.v, at.aspect, currentSurfaces());
       state.vx = (toy.x - state.lastX) / span;
       state.vy = (toy.y - state.lastY) / span;
       state.vz = (toy.z - state.lastZ) / span;
+      state.du = du;
+      state.dv = dv;
       state.lastX = toy.x;
       state.lastY = toy.y;
       state.lastZ = toy.z;
@@ -348,12 +377,11 @@ function Grabber({ world }: { world: World }) {
       if (!toy) return;
       toy.grabbed = false;
       if (state.mode !== "flick") return;
-      const speed = Math.hypot(state.vx, state.vy, state.vz);
-      if (speed > 0.4) {
-        const scale = Math.min(speed, 14) / speed;
-        toy.vx = state.vx * scale;
-        toy.vy = state.vy * scale;
-        toy.vz = state.vz * scale;
+      const flick = computeOutsideFlick(state.vx, state.vy, state.vz, state.du, state.dv);
+      if (flick.speed > 0.35) {
+        toy.vx = flick.vx;
+        toy.vy = flick.vy;
+        toy.vz = flick.vz;
       }
     };
     canvas.addEventListener("pointerdown", onDown);
@@ -371,13 +399,14 @@ function Grabber({ world }: { world: World }) {
       if (toy) toy.grabbed = false;
     };
   }, [camera, gl, world]);
+
   useFrame(() => {
     const state = grab.current;
     if (!state || state.mode !== "flick") return;
     const toy = (world.escaped ?? []).find((item) => item.i === state.i);
     if (!toy) return;
     const cam = camera as THREE.PerspectiveCamera;
-    placeOutside(toy, state.u, state.v, cam.aspect || 1);
+    placeOutside(toy, state.u, state.v, cam.aspect || 1, currentSurfaces());
   });
   return null;
 }
@@ -386,12 +415,14 @@ function LiveScene({
   world,
   mode,
   software,
+  videoRef,
   onFps,
   onReady,
 }: {
   world: World;
   mode: "camera" | "off";
   software: boolean;
+  videoRef: RefObject<HTMLVideoElement | null>;
   onFps: (fps: number) => void;
   onReady: (ready: boolean) => void;
 }) {
@@ -407,9 +438,9 @@ function LiveScene({
     return node;
   }, []);
   const [surfs, setSurfList] = useState<Surf[]>(currentSurfaces());
+  const surfVerRef = useRef(surfacesVersion());
   const fpsAt = useRef(performance.now());
   const frames = useRef(0);
-  const sampleAt = useRef(0);
   const toyCount = useRef(world.escaped.length);
   const ready = useRef(false);
   const [, setToyTick] = useState(0);
@@ -432,9 +463,13 @@ function LiveScene({
       frames.current = 0;
       fpsAt.current = now;
     }
-    if (now - sampleAt.current > 110) {
-      sampleAt.current = now;
+    const ver = surfacesVersion();
+    if (ver !== surfVerRef.current) {
+      surfVerRef.current = ver;
       setSurfList(currentSurfaces());
+    }
+    if (mode === "camera") {
+      stepCameraDrops(world, cam.aspect || 1, now);
     }
     step(world, Math.min(dt, 0.05));
     if (world.escaped.length !== toyCount.current) {
@@ -452,7 +487,7 @@ function LiveScene({
   return (
     <>
       <primitive object={sunTarget} />
-      <CameraLight software={software} target={sunTarget} />
+      <CameraLight software={software} target={sunTarget} videoRef={videoRef} />
       {surfs
         .filter((surf) => surf.kind === "floor" || surf.kind === "table" || surf.kind === "box")
         .map((surf, index) => (
@@ -490,6 +525,8 @@ export function WorldStage({
   useEffect(() => bindGlance(window), []);
 
   useEffect(() => {
+    const debug = import.meta.env.DEV || new URLSearchParams(window.location.search).has("debug");
+    if (!debug) return;
     const api = {
       locked: () => sceneLocked(),
       status: () => sceneStatus(),
@@ -502,6 +539,7 @@ export function WorldStage({
           vy: +body.vy.toFixed(2),
           r: +body.r.toFixed(3),
           scale: +body.scale.toFixed(3),
+          kind: body.kind,
           waiting: body.waiting ? 1 : 0,
         })),
       surfs: () =>
@@ -513,8 +551,6 @@ export function WorldStage({
             y: +surf.y.toFixed(2),
             z: +surf.z.toFixed(2),
             top: +(surf.y + surf.hy).toFixed(2),
-            vx: +surf.vx.toFixed(2),
-            vz: +surf.vz.toFixed(2),
           })),
     };
     (window as unknown as { __fallroom?: typeof api }).__fallroom = api;
@@ -573,10 +609,10 @@ export function WorldStage({
 
   const note =
     mode !== "camera"
-      ? "The camera view is only the real room. Allow the camera and point it at the floor and what the toys should land on."
+      ? "Allow the camera and pan around the room. Objects fall onto surfaces you expose and can be dragged or flicked anywhere."
       : world.escaped.length
-        ? "Everything that fell out of the room is here. It keeps falling until it rests on the floor or another surface."
-        : "Point the camera at the floor and the surfaces the toys should land on.";
+        ? "Move the camera to expose new surfaces. Drag or flick any piece onto another surface in any direction."
+        : "Pan the camera across floors, desks, or shelves — pieces will drop onto newly mapped surfaces.";
 
   return (
     <div className="fallroom-live">
@@ -588,7 +624,7 @@ export function WorldStage({
         gl={{ antialias: !software, alpha: true, powerPreference: "high-performance" }}
         camera={{ fov: (LIVE_FOV * 180) / Math.PI, near: 0.05, far: 40, position: [EYE.x, EYE.y, EYE.z] }}
       >
-        <LiveScene world={world} mode={mode} software={software} onFps={onFps} onReady={() => {}} />
+        <LiveScene world={world} mode={mode} software={software} videoRef={videoRef} onFps={onFps} onReady={() => {}} />
       </Canvas>
       <p className="fallroom-live-note">{note}</p>
     </div>

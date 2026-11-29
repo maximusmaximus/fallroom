@@ -177,11 +177,11 @@ export function readSurfaces(pixels: Uint8ClampedArray, w: number, h: number, lo
     const kind = blob.skin > 0.42 ? "hand" : "box";
     if (kind === "hand" && bw > bh * 2.2 && bw > w * 0.22) continue;
     let x = 0;
-    let y = 0;
+    let y: number;
     let z = 0;
-    let hx = 0.1;
-    let hy = 0.1;
-    let hz = 0.1;
+    let hx: number;
+    let hy: number;
+    let hz: number;
     if (hit) {
       hx = clamp(((bw / w) * hit.t * tan * aspect) * 0.5, 0.06, 0.48);
       hy = clamp(((bh / h) * hit.t * tan) * 0.5, 0.07, 0.55);
@@ -301,8 +301,8 @@ function traceEdges(lum: Uint8Array, w: number, h: number) {
       const gy = gyA[i] ?? 0;
       const ax = Math.abs(gx);
       const ay = Math.abs(gy);
-      let n1 = 0;
-      let n2 = 0;
+      let n1: number;
+      let n2: number;
       if (ay >= ax * 2.414) {
         n1 = mag[i - w] ?? 0;
         n2 = mag[i + w] ?? 0;
@@ -601,44 +601,6 @@ function fitEdgeItems(
   return heldEdges.map((item) => item.surf);
 }
 
-function vertAt(lum: Uint8Array, w: number, h: number, x: number, y: number) {
-  if (x < 0 || x >= w || y < 1 || y >= h - 1) return 0;
-  return (lum[(y + 1) * w + x] ?? 0) - (lum[(y - 1) * w + x] ?? 0);
-}
-
-function horizontalRuns(lum: Uint8Array, w: number, h: number): Run[] {
-  const traced = traceEdges(lum, w, h);
-  return traced.horiz.length ? traced.horiz : fallbackRuns(lum, w, h);
-}
-
-function fallbackRuns(lum: Uint8Array, w: number, h: number): Run[] {
-  const runs: Run[] = [];
-  const y0 = Math.floor(h * 0.1);
-  const y1 = Math.floor(h * 0.92);
-  const minRun = Math.max(8, Math.floor(w * 0.12));
-  for (let y = y0; y < y1; y++) {
-    let x = 2;
-    while (x < w - 2) {
-      const g = vertAt(lum, w, h, x, y);
-      if (Math.abs(g) < 22) {
-        x += 1;
-        continue;
-      }
-      const sign = Math.sign(g);
-      const x0 = x;
-      let mag = 0;
-      while (x < w - 2) {
-        const next = vertAt(lum, w, h, x, y);
-        if (Math.sign(next) !== sign || Math.abs(next) < 16) break;
-        mag += Math.abs(next);
-        x += 1;
-      }
-      if (x - x0 >= minRun) runs.push({ y, x0, x1: x - 1, mag, sign });
-    }
-  }
-  return runs;
-}
-
 function standHeight(px: number, py: number, z: number, w: number, h: number, look: Look) {
   const dir = ray(px, py, w, h, look);
   if (!(dir.z < -0.08)) return null;
@@ -874,7 +836,7 @@ function fitTables(
       const height = look.cy + dir.y * t;
       if (!(height > 0.22 && height < 1.25)) continue;
       const farY = findFar(lip, above, lum, w, h);
-      let nearZ = below.z;
+      const nearZ = below.z;
       let farZ = nearZ - 0.5;
       if (farY != null) {
         const farDir = ray(mx, farY, w, h, look);

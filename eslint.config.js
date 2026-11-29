@@ -19,6 +19,9 @@ export default defineConfig(
       ecmaVersion: 2022,
       globals: globals.browser,
     },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
   },
   {
     files: ["vite.config.ts", "src/rtc-dev-plugin.ts", "worker/**/*.{ts,d.ts}"],
@@ -27,25 +30,14 @@ export default defineConfig(
     },
   },
   {
-    // Ported fidget runtime: frame loops mutate Three.js objects and refs; game modules export helpers.
+    // R3F / WebGL render loops intentionally mutate Three.js objects and refs inside useFrame.
     files: ["src/fidget/**/*.{ts,tsx}"],
     rules: {
       "react-hooks/immutability": "off",
       "react-hooks/refs": "off",
       "react-hooks/purity": "off",
       "react-hooks/set-state-in-effect": "off",
-      "react-hooks/exhaustive-deps": "off",
       "react-refresh/only-export-components": "off",
-      "@typescript-eslint/no-unused-vars": "off",
-      "no-useless-assignment": "off",
-      "prefer-const": "off",
-    },
-  },
-  {
-    // Unchanged audio engine: initializes `tail` with `filter` before the HRTF/stereo panner branch.
-    files: ["src/fidget/audio.ts"],
-    rules: {
-      "no-useless-assignment": "off",
     },
   },
 );

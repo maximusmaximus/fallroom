@@ -1,5 +1,14 @@
 import type { Plugin } from "vite";
-import { createRoomState, handleRoomFetch, readJson, roomFromRequest, type RoomState } from "./lib/multiplayer/signaling";
+import {
+  createRoomState,
+  handleRoomFetch,
+  handleRoomPost,
+  isRoomEmpty,
+  MAX_BODY_BYTES,
+  readJson,
+  roomFromRequest,
+  type RoomState,
+} from "./lib/multiplayer/signaling.ts";
 
 const rooms = new Map<string, RoomState>();
 
@@ -30,15 +39,9 @@ async function handle(request: Request): Promise<Response> {
   const room = roomFromRequest(request, body);
   if (!room) return json({ error: "invalid request" }, 400);
   const state = roomState(room);
-  if (request.method === "GET") return handleRoomFetch(state, request);
-  return handleRoomFetch(
-    state,
-    new Request(request.url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
+  const response = request.method === "GET" ? await handleRoomFetch(state, request) : handleRoomPost(state, body);
+  if (isRoomEmpty(state)) rooms.delete(room);
+  return response;
 }
 
 type NodeReq = {
@@ -47,6 +50,7 @@ type NodeReq = {
   headers: Record<string, string | string[] | undefined>;
   host?: string;
   on(event: "data" | "end" | "error", listener: (...args: unknown[]) => void): void;
+  destroy?: () => void;
 };
 type NodeRes = {
   statusCode: number;
@@ -66,12 +70,28 @@ function attach(middlewares: { use: (fn: (req: NodeReq, res: NodeRes, next: () =
       try {
         const host = String(req.headers.host ?? "127.0.0.1");
         const chunks: Buffer[] = [];
+        let total = 0;
+        let tooLarge = false;
         if (req.method === "POST") {
           await new Promise<void>((resolve, reject) => {
-            req.on("data", (...args: unknown[]) => chunks.push(args[0] as Buffer));
+            req.on("data", (...args: unknown[]) => {
+              const chunk = args[0] as Buffer;
+              total += chunk.length;
+              if (total > MAX_BODY_BYTES) {
+                tooLarge = true;
+                return;
+              }
+              chunks.push(chunk);
+            });
             req.on("end", () => resolve());
             req.on("error", (...args: unknown[]) => reject(args[0]));
           });
+        }
+        if (tooLarge) {
+          res.statusCode = 413;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ error: "payload too large" }));
+          return;
         }
         const headers = new Headers();
         for (const [key, value] of Object.entries(req.headers)) {
