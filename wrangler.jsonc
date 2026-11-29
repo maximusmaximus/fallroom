@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "fallroom",
   "account_id": "b1c96174cb665cac086ca06434ded1f2",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-11-28",
   "workers_dev": true,
   "preview_urls": false,
@@ -10,8 +11,18 @@
   ],
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RTC", "class_name": "RtcRoom" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1-rtc", "new_sqlite_classes": ["RtcRoom"] }
+  ],
   "observability": {
     "enabled": true
   }

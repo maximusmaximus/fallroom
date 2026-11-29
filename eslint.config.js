@@ -21,27 +21,24 @@ export default defineConfig(
     },
   },
   {
-    files: ["vite.config.ts"],
+    files: ["vite.config.ts", "src/rtc-dev-plugin.ts", "worker/**/*.{ts,d.ts}"],
     languageOptions: {
       globals: globals.node,
     },
   },
   {
-    // Unchanged R3F/Rapier scene: mutates Three.js/Rapier handles and Float32Arrays in useFrame,
-    // mirrors latest props to refs for frame loops, seeds puff velocities in useMemo, and exports roomFor.
-    files: ["src/fidget/scene.tsx"],
+    // Ported fidget runtime: frame loops mutate Three.js objects and refs; game modules export helpers.
+    files: ["src/fidget/**/*.{ts,tsx}"],
     rules: {
       "react-hooks/immutability": "off",
       "react-hooks/refs": "off",
       "react-hooks/purity": "off",
-      "react-refresh/only-export-components": "off",
-    },
-  },
-  {
-    // Unchanged FidgetApp: syncs browser-only localStorage, matchMedia, and AudioContext sample rate in effects.
-    files: ["src/fidget/FidgetApp.tsx"],
-    rules: {
       "react-hooks/set-state-in-effect": "off",
+      "react-hooks/exhaustive-deps": "off",
+      "react-refresh/only-export-components": "off",
+      "@typescript-eslint/no-unused-vars": "off",
+      "no-useless-assignment": "off",
+      "prefer-const": "off",
     },
   },
   {

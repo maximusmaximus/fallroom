@@ -27,7 +27,7 @@ const ORDER: Tier[] = ["low", "mid", "high", "ultra"];
 const PROFILES: Record<Tier, Profile> = {
   low: {
     tier: "low",
-    capPortrait: 18,
+    capPortrait: 40,
     capDesktop: 12,
     seed: 6,
     interval: 0.46,
@@ -48,7 +48,7 @@ const PROFILES: Record<Tier, Profile> = {
   },
   mid: {
     tier: "mid",
-    capPortrait: 34,
+    capPortrait: 70,
     capDesktop: 20,
     seed: 9,
     interval: 0.3,
@@ -69,7 +69,7 @@ const PROFILES: Record<Tier, Profile> = {
   },
   high: {
     tier: "high",
-    capPortrait: 54,
+    capPortrait: 104,
     capDesktop: 30,
     seed: 12,
     interval: 0.18,
@@ -90,7 +90,7 @@ const PROFILES: Record<Tier, Profile> = {
   },
   ultra: {
     tier: "ultra",
-    capPortrait: 78,
+    capPortrait: 140,
     capDesktop: 42,
     seed: 16,
     interval: 0.11,
@@ -147,13 +147,13 @@ export function detectDevice(): DeviceClass {
     if (gl) {
       const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
       if (max >= 8192) score += 1;
-      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-      if (dbg) {
-        const renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL));
-        if (/SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(renderer)) {
-          software = true;
-          score -= 4;
-        }
+      const dbg = /Firefox\//.test(navigator.userAgent) ? null : gl.getExtension("WEBGL_debug_renderer_info");
+      const renderer = dbg
+        ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL))
+        : String(gl.getParameter(gl.RENDERER));
+      if (/SwiftShader|llvmpipe|Software|Microsoft Basic Render/i.test(renderer)) {
+        software = true;
+        score -= 4;
       }
     } else {
       software = true;
