@@ -1,39 +1,15 @@
 # Fallroom
 
-A vertical fidget. Different objects, from 1/100 to 10× a reference size, fall from the top of the browser into a plaster room whose width and depth are the same. Tilt the phone and the pile slides to the low side, tumbling over itself. On a desktop viewport, hold a toy: it swells by 25%, pops, vaporizes, and the higher pitch shoves everything around it.
+A vertical fidget. Different objects, from 1/100 to 10× a reference size, fall from the top of the browser into a plaster room as wide as the view and twice as deep from the opening. Tilt the phone and the pile slides to the low side, tumbling over itself. A door is set flush in the far wall, hinged on the left. Tip the view and it swings in or out; toys that pass out through it drop into the camera view, onto a rough wireframe of the room in front of the phone, where a hand or a box can push them. The space beyond the door is dark when the room is light and light when the room is dark. Shapes saturate while they are moving in the air. On a desktop viewport, hold a toy: it swells by 20%, then pops. The blast throws smaller pieces, and a flick is the only thing that makes a hit sound.
 
 Each material has its own voice. Impacts play together. Faster machines get more toys, softer shadows, bloom, HRTF, and a higher-rate mix.
 
-## Setup
+On a desktop, the link button pairs a phone. The room stays on the desktop, and the view you opened stays locked — a vertical viewport stays vertical when the phone or the window turns. The paired phone shows only buttons. Its gyroscope moves the pile. Pick a shape to see it, then explode, duplicate, glow, grow, shrink, toss, paint, float, weigh it down, or freeze it. Stir, burst, still, gather, and scatter act on the whole room.
 
-```sh
-# Node 22.12+ (24 is fine)
-npm ci
-npm run dev          # http://localhost:5173
-npm run typecheck
-npm run lint
-npm run build
-npm run preview
-npm run cf:dry-run   # build + wrangler deploy --dry-run; does not publish
-```
+## GSS and three.js
 
-## Domain and hosting
+A switch on the room toggles the picture. GSS is a [GSS](https://www.gss-lang.dev/) shader (`gss-lang`): selectors, materials and the floor gradient are written in GSS. Glass (`glass`, `ice`, wavy and hammered frost), mirrors (`chrome`, `gold`, `metal`) and spectral paints (`conic-gradient`, `repeating-linear-gradient`) are materials in that shader. Each toy's position, spin, scale and flat color is an `@property` the page sets while a small solver drops and piles them. A spectral paint is baked, because a gradient cannot be a live color. Shatter pieces are already in that shader, so a pop does not rebuild it. They stay solid there: a transparent surface makes the raymarch too heavy to draw.
 
-The production host will be a Cloudflare Worker named `fallroom` serving static assets (SPA mode). The intended public URL is **https://fall.spray.land**, configured in `wrangler.jsonc` as a Worker custom domain (`custom_domain: true`) while `workers_dev` stays true so `https://fallroom.<account>.workers.dev` remains available. Attaching the hostname and going live is a later, separately approved deploy — `npm run cf:dry-run` only validates the config and does not publish or create DNS.
-
-CI/CD (preview deploys, gated production deploys, required checks) will be added in follow-up PRs.
-
-## GSS
-
-The mute, info, hint, and logger are positioned with CCSS-style constraints — the relational layout language of [Grid Style Sheets](https://github.com/gss/engine).
-
-This project references the GSS tooling:
-
-- [GSS tools](https://gss.github.io/guides/tools) — constraint logger, VFL → CCSS viewer, CCSS → AST viewer
-- [GSS engine](https://github.com/gss/engine) — runtime that solves CCSS and VFL with Cassowary
-- [GSS compiler](https://github.com/gss/compiler) — rules in, AST out
-- [GSS website](https://gss.github.io/) — guides
-
-Add `?log=1` to mirror the GSS logger: constraints are grouped when they share a property. Alt-click an element to show only the constraints that mention it.
+three.js opens first and draws the full pile, five times the glass set, with a wider mix of sizes and shapes, plus the door and the passage behind it. Shatter pieces there are transparent. Popping a glass, ice, or jelly ball drops that sphere's exact volume as liquid in its color. It falls, then the free surface sloshes with the tilt — half again as viscous as water, so it lags and settles instead of whipping — and the same volume sits deeper on the low side and can climb a wall. The surface is a mirror, and every toy in it or dragging through it dents the syrup and throws a ripple. Later pops mix into it. GSS stays one tap away. The choice is remembered. Add `?log=1` to see the chrome constraints. The language site is [gss-lang.dev](https://www.gss-lang.dev/); the package is `gss-lang` on npm. Its GitHub repository is not public yet.
 
 Made in SF with <3 by [maxi.grok.me](https://maxi.grok.me).

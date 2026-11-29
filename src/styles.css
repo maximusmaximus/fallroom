@@ -7,8 +7,8 @@
   --color-paper: #f4f0e8;
   --color-brass: #8a5a32;
   --color-line: #1c1b1924;
-  --font-sans: "Instrument Sans Variable", "Avenir Next", "Segoe UI", sans-serif;
-  --font-serif: "Newsreader Variable", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+  --font-sans: "Instrument Sans", "Avenir Next", "Segoe UI", sans-serif;
+  --font-serif: "Newsreader", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
 }
 
 @layer base {
@@ -27,6 +27,19 @@
   }
 }
 
+html[data-theme="dark"],
+html[data-theme="dark"] body,
+html[data-theme="dark"] #root,
+.fallroom-root[data-theme="dark"] {
+  --color-plaster: #070708;
+  --color-ink: #f3efe6;
+  --color-muted: #b7b1a8;
+  --color-paper: #161618;
+  --color-line: #f3efe628;
+  background: #070708;
+  color: #f3efe6;
+}
+
 .fallroom-root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -34,12 +47,15 @@
   --safe-left: env(safe-area-inset-left, 0px);
   position: fixed;
   inset: 0;
+  z-index: 1;
   overflow: hidden;
   background: var(--color-plaster);
   color: var(--color-ink);
   font-family: var(--font-sans);
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .fallroom-canvas,
@@ -49,6 +65,95 @@
   width: 100%;
   height: 100%;
   display: block;
+  touch-action: none;
+}
+
+.engine-switch {
+  position: absolute;
+  left: 50%;
+  bottom: calc(0.75rem + var(--safe-bottom));
+  z-index: 5;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-paper) 88%, transparent);
+  color: var(--color-ink);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1px 0 color-mix(in srgb, white 70%, transparent) inset;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.engine-switch button {
+  min-height: 40px;
+  padding: 0 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-muted);
+  font: 600 0.75rem/1 var(--font-sans);
+  letter-spacing: 0.03em;
+}
+
+.engine-switch button[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.engine-switch button:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+.fallroom-live {
+  background: #141311;
+}
+
+.fallroom-live,
+.fallroom-live-video,
+.fallroom-live .fallroom-canvas,
+.fallroom-live canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.fallroom-live-video {
+  z-index: 1;
+  object-fit: cover;
+  background: #1a1917;
+  pointer-events: none;
+}
+
+.fallroom-live .fallroom-canvas {
+  z-index: 2;
+  background: transparent;
+  pointer-events: none;
+}
+
+.fallroom-live-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(4.35rem + var(--safe-bottom));
+  z-index: 4;
+  width: max-content;
+  max-width: calc(100% - 1.6rem);
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(18, 16, 14, 0.62);
+  color: #f7f4ee;
+  font: 500 0.78rem/1.35 var(--font-sans);
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.gss-dpr {
+  display: none !important;
 }
 
 .fallroom-boot {
@@ -80,41 +185,67 @@
   box-shadow: 0 1px 0 color-mix(in srgb, white 70%, transparent) inset;
 }
 
+.fallroom-btn,
+.fallroom-panel,
+.fallroom-log,
+.fallroom-sheet {
+  z-index: 4;
+}
+
+.fallroom-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  cursor: default;
+}
+
+.fallroom-scrim:focus,
+.fallroom-scrim:focus-visible {
+  outline: none;
+}
+
 .fallroom-btn:focus-visible,
-.fallroom-motion:focus-visible,
-.fallroom-panel a:focus-visible {
+.fallroom-panel a:focus-visible,
+.fallroom-sheet button:focus-visible,
+.fallroom-sheet a:focus-visible,
+.pad button:focus-visible,
+.pad a:focus-visible {
   outline: 2px solid var(--color-brass);
   outline-offset: 2px;
 }
 
-.fallroom-motion {
-  position: absolute;
+.fallroom-legend {
+  display: flex;
+  gap: 0.35rem;
+  margin: 0 0 0.85rem;
+  padding: 0;
+  list-style: none;
+}
+
+.fallroom-legend li {
+  flex: 1;
   display: grid;
-  place-items: center;
-  height: 2.75rem;
-  padding: 0 0.9rem;
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  background: var(--color-ink);
-  color: var(--color-paper);
-  font: 500 0.8125rem/1 var(--font-sans);
-  letter-spacing: 0.01em;
+  justify-items: center;
+  align-content: center;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.55rem 0.15rem 0.4rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--color-plaster) 78%, transparent);
+  color: var(--color-ink);
+  font: 500 0.625rem/1 var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.fallroom-hint {
-  position: absolute;
-  margin: 0;
-  color: var(--color-muted);
-  font: 500 0.8125rem/1.4 var(--font-sans);
-  letter-spacing: 0.01em;
-  pointer-events: none;
-}
-
-.fallroom-hint-boot {
-  left: 1rem;
-  right: 1rem;
-  bottom: 1rem;
-  height: auto;
+.fallroom-legend-icons {
+  display: flex;
+  gap: 0.15rem;
+  align-items: center;
 }
 
 .fallroom-panel {
@@ -127,6 +258,12 @@
   color: var(--color-ink);
   backdrop-filter: blur(14px);
   user-select: text;
+}
+
+.fallroom-note {
+  margin: 0 0 0.75rem;
+  color: var(--color-muted);
+  font: 400 0.82rem/1.4 var(--font-sans);
 }
 
 .fallroom-credit {
@@ -171,9 +308,283 @@
   margin: 0;
 }
 
+.fallroom-btn-live {
+  border-color: var(--color-brass);
+  color: var(--color-brass);
+}
+
+.fallroom-sheet {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(22rem, calc(100% - 2rem));
+  box-sizing: border-box;
+  padding: 1.05rem 1.1rem 1.15rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--color-paper) 96%, transparent);
+  color: var(--color-ink);
+}
+
+.fallroom-sheet h2 {
+  margin: 0 0 0.4rem;
+  font: 500 1.45rem/1.15 var(--font-serif);
+}
+
+.fallroom-sheet p {
+  margin: 0;
+  color: var(--color-muted);
+  font: 400 0.9rem/1.45 var(--font-sans);
+}
+
+.fallroom-code {
+  margin: 0.85rem 0;
+  color: var(--color-ink);
+  font: 500 2rem/1 var(--font-serif);
+  letter-spacing: 0.28em;
+  text-align: center;
+}
+
+.fallroom-code-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0.85rem 0;
+  padding: 0.75rem 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: var(--color-plaster);
+  color: var(--color-ink);
+  font: 500 1.6rem/1 var(--font-serif);
+  letter-spacing: 0.28em;
+  text-align: center;
+  text-transform: uppercase;
+  touch-action: manipulation;
+}
+
+.fallroom-sheet-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.fallroom-sheet-actions button {
+  flex: 1;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font: 500 0.85rem/1 var(--font-sans);
+}
+
+.fallroom-sheet-actions button.primary {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.fallroom-sheet-actions button:disabled {
+  opacity: 0.45;
+}
+
+.pad-wrap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  background: var(--color-plaster);
+}
+
+.pad {
+  width: min(100%, 26rem);
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  overflow: auto;
+  padding: calc(var(--safe-top) + 1rem) 1rem calc(var(--safe-bottom) + 1.25rem);
+  touch-action: pan-y;
+}
+
+.pad-head h1 {
+  margin: 0.1rem 0 0.3rem;
+  font: 500 1.7rem/1.1 var(--font-serif);
+}
+
+.pad-head p,
+.pad-foot p {
+  margin: 0;
+}
+
+.pad-kicker {
+  margin: 0;
+  color: var(--color-brass);
+  font: 600 0.68rem/1 var(--font-sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.pad h2 {
+  margin: 0 0 0.45rem;
+  color: var(--color-muted);
+  font: 600 0.68rem/1 var(--font-sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pad-level {
+  position: relative;
+  height: 4.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: color-mix(in srgb, var(--color-paper) 80%, transparent);
+}
+
+.pad-level span {
+  position: absolute;
+  left: calc(50% - 0.55rem);
+  top: calc(50% - 0.55rem);
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 999px;
+  background: var(--color-brass);
+}
+
+.pad-allow,
+.pad-leave {
+  min-height: 2.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font: 500 0.9rem/1 var(--font-sans);
+}
+
+.pad-leave {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+.pad-grid,
+.pad-shapes,
+.pad-live {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.pad-grid button,
+.pad-shapes button,
+.pad-live button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.3rem;
+  min-height: 3.25rem;
+  padding: 0.45rem 0.25rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font: 500 0.68rem/1.15 var(--font-sans);
+  letter-spacing: 0.04em;
+}
+
+.pad-shapes button[aria-pressed="true"],
+.pad-live button[aria-pressed="true"] {
+  border-color: var(--color-brass);
+  color: var(--color-brass);
+}
+
+.pad-shapes i,
+.pad-live i {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+.pad-shapes i[data-shape="brass"],
+.pad-shapes i[data-shape="felt"] {
+  border-radius: 0.2rem;
+}
+
+.pad-shapes i[data-shape="bakelite"],
+.pad-shapes i[data-shape="neon"] {
+  border-radius: 999px;
+  height: 1.5rem;
+}
+
+.pad-shapes i[data-shape="celadon"],
+.pad-shapes i[data-shape="jade"] {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.pad-shapes i[data-shape="copper"],
+.pad-shapes i[data-shape="chrome"],
+.pad-shapes i[data-shape="mercury"] {
+  border-radius: 0.15rem;
+  transform: rotate(45deg) scale(0.8);
+}
+
+.pad-shapes i[data-shape="hammer"] {
+  border-radius: 0.2rem;
+}
+
+.pad-shapes i[data-shape="prism"] {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+
+.pad-shapes i[data-shape="aureole"] {
+  background: transparent !important;
+  box-shadow: inset 0 0 0 0.28rem #f0d078, inset 0 0 0 1px var(--color-line);
+}
+
+.pad-shapes i[data-shape="arc"] {
+  border-radius: 0.7rem 0.7rem 0 0;
+  border-bottom: 0;
+  height: 0.7rem;
+  align-self: end;
+}
+
+.pad-stage {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  gap: 0.55rem;
+  padding-bottom: 0.35rem;
+  background: var(--color-plaster);
+}
+
+.pad-canvas {
+  height: 11rem;
+  border-radius: 0.9rem;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--color-paper) 90%, white), var(--color-plaster));
+}
+
+.pad-canvas canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pad-foot {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fallroom-panel,
-  .fallroom-btn {
+  .fallroom-btn,
+  .pad-level span {
     transition: none;
   }
 }

@@ -3,13 +3,9 @@
  * Grid Style Sheets.
  *
  * Tooling this references:
- * - https://gss.github.io/guides/tools — logger (?log=1), VFL→CCSS, CCSS→AST
- * - https://github.com/gss/engine — GSS runtime
- * - https://github.com/gss/compiler — GSS compiler
- * - https://gss.github.io/ — guides
+ * - https://www.gss-lang.dev/ — GSS, GPU Style Sheets
  *
- * `?log=1` groups constraints that share a property, the way the GSS logger
- * does. Alt-click an element to keep only that element's rows.
+ * `?log=1` groups constraints that share a property. Alt-click an element to keep only that element's rows.
  */
 
 export type Box = { left: number; top: number; width: number; height: number };
@@ -36,8 +32,9 @@ export type ChromeInput = {
 export type Chrome = {
   mute: Box;
   info: Box;
+  pair: Box;
+  theme: Box;
   panel: Box | null;
-  hint: Box;
   motion: Box | null;
   log: Box | null;
   constraints: GssConstraint[];
@@ -85,10 +82,34 @@ export function solveChrome(input: ChromeInput): Chrome {
   add("mute", "right", "mute[right] == info[left] - gap", mute.left + mute.width);
   add("mute", "left", "mute[left] == mute[right] - mute[width]", mute.left);
 
+  const theme: Box = {
+    width: SIZE,
+    height: SIZE,
+    top: info.top,
+    left: mute.left - GAP - SIZE,
+  };
+  add("theme", "width", "theme[width] == size", theme.width);
+  add("theme", "height", "theme[height] == size", theme.height);
+  add("theme", "top", "theme[top] == info[top]", theme.top);
+  add("theme", "right", "theme[right] == mute[left] - gap", theme.left + theme.width);
+  add("theme", "left", "theme[left] == theme[right] - theme[width]", theme.left);
+
+  const pair: Box = {
+    width: SIZE,
+    height: SIZE,
+    top: info.top,
+    left: theme.left - GAP - SIZE,
+  };
+  add("pair", "width", "pair[width] == size", pair.width);
+  add("pair", "height", "pair[height] == size", pair.height);
+  add("pair", "top", "pair[top] == info[top]", pair.top);
+  add("pair", "right", "pair[right] == theme[left] - gap", pair.left + pair.width);
+  add("pair", "left", "pair[left] == pair[right] - pair[width]", pair.left);
+
   let panelBox: Box | null = null;
   if (panel) {
     const maxW = width - insets.left - insets.right - MARGIN * 2;
-    const panelW = Math.min(300, maxW);
+    const panelW = Math.min(336, maxW);
     panelBox = {
       width: panelW,
       height: 0,
@@ -119,39 +140,21 @@ export function solveChrome(input: ChromeInput): Chrome {
     add("log", "top", "log[top] == log[bottom] - log[height]", logBox.top);
   }
 
-  const hintH = 52;
-  const hintBottom = logBox ? logBox.top - GAP : height - insets.bottom - MARGIN;
-  const hint: Box = {
-    left: insets.left + MARGIN,
-    top: hintBottom - hintH,
-    width: Math.min(520, width - insets.left - insets.right - MARGIN * 2),
-    height: hintH,
-  };
-  add("hint", "left", "hint[left] == inset-left + margin", hint.left);
-  add("hint", "height", "hint[height] == 52", hint.height);
-  add(
-    "hint",
-    "bottom",
-    logBox ? "hint[bottom] == log[top] - gap" : "hint[bottom] == viewport[height] - inset-bottom - margin",
-    hint.top + hint.height,
-  );
-  add("hint", "width", "hint[width] <= viewport[width] - insets - margin * 2", hint.width);
-
   let motionBox: Box | null = null;
   if (motion) {
     motionBox = {
       left: insets.left + MARGIN,
       top: info.top,
-      width: 132,
+      width: SIZE,
       height: SIZE,
     };
     add("motion", "left", "motion[left] == inset-left + margin", motionBox.left);
     add("motion", "top", "motion[top] == info[top]", motionBox.top);
     add("motion", "height", "motion[height] == size", motionBox.height);
-    add("motion", "width", "motion[width] == 132", motionBox.width);
+    add("motion", "width", "motion[width] == size", motionBox.width);
   }
 
-  return { mute, info, panel: panelBox, hint, motion: motionBox, log: logBox, constraints: rows };
+  return { mute, info, pair, theme, panel: panelBox, motion: motionBox, log: logBox, constraints: rows };
 }
 
 export function groupConstraints(rows: GssConstraint[], element: string | null) {
