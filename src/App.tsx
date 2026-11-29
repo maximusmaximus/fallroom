@@ -1,9 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 
-export const Route = createFileRoute("/")({ component: Home });
-
-function Home() {
+export function App() {
   const [view, setView] = useState<ReactNode>(null);
 
   useEffect(() => {

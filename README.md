@@ -4,6 +4,21 @@ A vertical fidget. Different objects, from 1/100 to 10× a reference size, fall 
 
 Each material has its own voice. Impacts play together. Faster machines get more toys, softer shadows, bloom, HRTF, and a higher-rate mix.
 
+## Setup
+
+```sh
+# Node 22.12+ (24 is fine)
+npm ci
+npm run dev          # http://localhost:5173
+npm run typecheck
+npm run lint
+npm run build
+npm run preview
+npm run cf:dry-run   # build + wrangler deploy --dry-run; does not publish
+```
+
+Production CI/CD and a custom domain will be added later; this repository currently provides a local Vite app ready to be served as Cloudflare Workers static assets.
+
 ## GSS
 
 The mute, info, hint, and logger are positioned with CCSS-style constraints — the relational layout language of [Grid Style Sheets](https://github.com/gss/engine).

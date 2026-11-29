@@ -7,8 +7,8 @@
   --color-paper: #f4f0e8;
   --color-brass: #8a5a32;
   --color-line: #1c1b1924;
-  --font-sans: "Instrument Sans", "Avenir Next", "Segoe UI", sans-serif;
-  --font-serif: "Newsreader", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+  --font-sans: "Instrument Sans Variable", "Avenir Next", "Segoe UI", sans-serif;
+  --font-serif: "Newsreader Variable", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
 }
 
 @layer base {
