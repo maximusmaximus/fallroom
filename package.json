@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "test": "node scripts/test.mjs",
     "cf:dry-run": "npm run build && wrangler deploy --dry-run"
   },
   "dependencies": {

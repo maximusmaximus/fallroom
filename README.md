@@ -16,10 +16,16 @@ npm ci
 npm run dev          # http://localhost:5173  (in-memory /api/rtc for pairing)
 npm run typecheck
 npm run lint
+npm test
 npm run build
 npm run preview      # also serves in-memory /api/rtc
 npm run cf:dry-run   # build + wrangler deploy --dry-run; does not publish
 ```
+
+## CI/CD
+
+- **CI (`.github/workflows/ci.yml`)**: Runs on every PR and `main` push (`npm ci --ignore-scripts`, `typecheck`, `lint`, `npm test`, `cf:dry-run`, and `dist/` asset checks).
+- **Deploy (`.github/workflows/deploy.yml`)**: Automatically deploys to **https://fall.spray.land** via `wrangler deploy` whenever `CI` passes on `main`, followed by a live smoke check on headers, HTML, and `/api/rtc`. Requires a scoped `CLOUDFLARE_API_TOKEN` secret in the GitHub `production` environment (set repo variable `WORKER_DEPLOY_ENABLED=false` to pause auto-deploys).
 
 ## Domain and hosting
 
