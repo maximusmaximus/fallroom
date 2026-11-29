@@ -17,7 +17,11 @@ npm run preview
 npm run cf:dry-run   # build + wrangler deploy --dry-run; does not publish
 ```
 
-Production CI/CD and a custom domain will be added later; this repository currently provides a local Vite app ready to be served as Cloudflare Workers static assets.
+## Domain and hosting
+
+The production host will be a Cloudflare Worker named `fallroom` serving static assets (SPA mode). The intended public URL is **https://fall.spray.land**, configured in `wrangler.jsonc` as a Worker custom domain (`custom_domain: true`) while `workers_dev` stays true so `https://fallroom.<account>.workers.dev` remains available. Attaching the hostname and going live is a later, separately approved deploy — `npm run cf:dry-run` only validates the config and does not publish or create DNS.
+
+CI/CD (preview deploys, gated production deploys, required checks) will be added in follow-up PRs.
 
 ## GSS
 
