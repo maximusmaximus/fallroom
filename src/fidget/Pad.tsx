@@ -1,4 +1,3 @@
-import { mount } from "gss-lang";
 import {
   ArrowUp,
   Bomb,
@@ -17,7 +16,9 @@ import {
   Wind,
 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { KINDS, PIECE, sizeOf, type Kind } from "@/fidget/pieces";
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { KINDS, PIECE, type Kind } from "@/fidget/pieces";
 import {
   ACTS,
   KIND_LABEL,
@@ -27,6 +28,7 @@ import {
   type Act,
   type SceneAct,
 } from "@/fidget/remote";
+import { createShapeMaterial, sharedGeometry } from "@/fidget/shapes";
 import { motionNeedsGesture, requestMotion } from "@/fidget/tilt";
 import { usePairLink } from "@/fidget/use-link";
 
@@ -56,37 +58,70 @@ function ShapePreview({ kind }: { kind: Kind }) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const canvas = document.createElement("canvas");
-    host.replaceChildren(canvas);
-    const piece = PIECE[kind];
-    const source = `@scene { ${piece.tag}#shape; }
-#shape {
-  translate: 0 0.7 0;
-  ${sizeOf(kind, 0.42)}
-  color: ${piece.paint ?? piece.color};
-  material: ${piece.material};
-}
-scene {
-  floor: none;
-  background: #f4efe6;
-  ambient: 0.55 #f6f1e8;
-  light: 30deg 58deg #fff8ee 1.3;
-  shadows: none;
-  camera-distance: 4.2;
-  camera-target: 0 0.7 0;
-  camera-angle: 24deg 16deg;
-}`;
-    let view: { destroy(): void } | null = null;
+    let renderer: THREE.WebGLRenderer;
     try {
-      view = mount(canvas, source, { controls: false });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
     } catch {
-      view = null;
+      return;
     }
+    const w = Math.max(120, host.clientWidth || 260);
+    const h = Math.max(120, host.clientHeight || 176);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    host.replaceChildren(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 20);
+    camera.position.set(0, 0.55, 3.4);
+    camera.lookAt(0, 0, 0);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRoom = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(envRoom, 0.04);
+    scene.environment = envTarget.texture;
+
+    scene.add(new THREE.AmbientLight("#fff8ee", 0.55));
+    const key = new THREE.DirectionalLight("#fff8ee", 1.45);
+    key.position.set(2.4, 3.8, 3.0);
+    scene.add(key);
+
+    const geom = sharedGeometry(kind, false, false);
+    const mat = createShapeMaterial(kind, PIECE[kind].color, 0.72, false, false);
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.scale.setScalar(0.72);
+    scene.add(mesh);
+
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      mesh.rotation.y += dt * 0.75;
+      mesh.rotation.x = 0.28 + Math.sin(now * 0.0012) * 0.14;
+      renderer.render(scene, camera);
+    };
+    raf = requestAnimationFrame(tick);
+
     return () => {
-      view?.destroy();
-      canvas.remove();
+      cancelAnimationFrame(raf);
+      mat.dispose();
+      envTarget.dispose();
+      envRoom.traverse((obj) => {
+        const node = obj as THREE.Mesh;
+        node.geometry?.dispose();
+        const m = node.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(m)) m.forEach((item) => item.dispose());
+        else m?.dispose();
+      });
+      envRoom.clear();
+      pmrem.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
     };
   }, [kind]);
+
   return <div ref={hostRef} style={{ width: "100%", height: "100%" }} />;
 }
 
@@ -284,10 +319,6 @@ export function Pad({ code, onLeave }: { code: string; onLeave: () => void }) {
             made in SF with {"<3"} by{" "}
             <a href="https://maxi.grok.me" target="_blank" rel="noreferrer">
               maxi.grok.me
-            </a>{" "}
-            and with{" "}
-            <a href="https://www.gss-lang.dev/" target="_blank" rel="noreferrer">
-              GSS
             </a>
           </p>
           <button type="button" className="pad-leave" onClick={onLeave}>

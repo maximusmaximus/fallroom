@@ -1,8 +1,6 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { audio } from "@/fidget/audio";
-import { endHold } from "@/fidget/gesture";
 import { Hud } from "@/fidget/Hud";
-import { Pad } from "@/fidget/Pad";
 import { detectDevice, profile, stepTier, type Tier } from "@/fidget/quality";
 import { KIND_LABEL, makeCode, normalizeCode, type Act } from "@/fidget/remote";
 import { performAct, type World } from "@/fidget/sim";
@@ -13,12 +11,22 @@ import { applyVisualLock, captureView, lockedSize, setPairLandscape, tryLockOrie
 
 const MeshStage = lazy(() => import("@/fidget/MeshStage").then((mod) => ({ default: mod.MeshStage })));
 const WorldStage = lazy(() => import("@/fidget/WorldStage").then((mod) => ({ default: mod.WorldStage })));
-const GssStage = lazy(() => import("@/fidget/Stage").then((mod) => ({ default: mod.Stage })));
+const Pad = lazy(() => import("@/fidget/Pad").then((mod) => ({ default: mod.Pad })));
 
-type Engine = "three" | "gss";
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 
-function readEngine(): Engine {
-  return window.localStorage.getItem("fallroom-engine") === "gss" ? "gss" : "three";
+function writeStorage(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* Private browsing / sandboxed storage */
+  }
 }
 
 class ViewBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
@@ -40,9 +48,8 @@ export function FidgetApp() {
   const [tier, setTier] = useState<Tier>(device.tier);
   const lock = captureView();
   const [vp, setVp] = useState(() => lockedSize());
-  const [muted, setMuted] = useState(false);
-  const [dark, setDark] = useState(() => window.localStorage.getItem("fallroom-dark") === "1");
-  const [engine, setEngine] = useState<Engine>(() => readEngine());
+  const [muted, setMuted] = useState(() => readStorage("fallroom-muted") === "1");
+  const [dark, setDark] = useState(() => readStorage("fallroom-dark") === "1");
   const [motion, setMotion] = useState(false);
   const [rate, setRate] = useState(profile(device.tier).sampleRate);
   const [host] = useState(() => !window.matchMedia("(pointer: coarse)").matches && window.innerWidth >= 900);
@@ -52,11 +59,11 @@ export function FidgetApp() {
   const [out, setOut] = useState(0);
   const worldRef = useRef<World | null>(null);
   const menuRef = useRef<(id: number, x: number, y: number) => void>(undefined);
+  const surveyStopRef = useRef<(() => void) | null>(null);
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   const [pairCode, setPairCode] = useState(initialPad);
   const linkRole = mode === "pad" ? null : pairCode.length === 4 ? "host" : null;
   const link = usePairLink(linkRole, pairCode);
-  const sealed = useRef(false);
   const linked = mode === "pad" || link.phase === "live";
   const deskQuiet = host && mode === "room" && link.phase === "live";
 
@@ -72,23 +79,15 @@ export function FidgetApp() {
   }, [tier]);
 
   useEffect(() => {
-    let stop = () => {};
-    let dead = false;
-    void import("@/fidget/survey").then((mod) => {
-      if (dead) return;
-      stop = mod.startSurvey();
-    });
     return () => {
-      dead = true;
-      stop();
+      surveyStopRef.current?.();
+      surveyStopRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     if (window.matchMedia("(pointer: coarse)").matches && motionNeedsGesture()) setMotion(true);
-    const saved = window.localStorage.getItem("fallroom-muted");
-    if (saved === "1") {
-      setMuted(true);
+    if (readStorage("fallroom-muted") === "1") {
       audio.setMuted(true);
     }
     const unbind = bindTilt(window);
@@ -96,14 +95,11 @@ export function FidgetApp() {
       audio.unlock();
       setRate(audio.sampleRate());
     };
-    const onUp = () => endHold();
     const onVisible = () => {
       if (document.visibilityState === "visible") audio.unlock();
     };
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
     document.addEventListener("visibilitychange", onVisible);
     const rootOf = () => document.querySelector(".fallroom-root");
     const measure = () => {
@@ -120,20 +116,12 @@ export function FidgetApp() {
     };
     const onResize = () => {
       measure();
-      if (!sealed.current) return;
-      const name = captureView().portrait ? "portrait-primary" : "landscape-primary";
-      const orientation = screen.orientation as (ScreenOrientation & { lock?: (orientation: string) => Promise<void> }) | undefined;
-      void orientation?.lock?.(name).catch(() => {});
     };
     measure();
     window.addEventListener("resize", onResize);
     window.addEventListener("orientationchange", onResize);
     screen.orientation?.addEventListener("change", onResize);
     const onFull = () => {
-      if (!sealed.current) return;
-      const name = captureView().portrait ? "portrait-primary" : "landscape-primary";
-      const orientation = screen.orientation as (ScreenOrientation & { lock?: (orientation: string) => Promise<void> }) | undefined;
-      void orientation?.lock?.(name).catch(() => {});
       requestAnimationFrame(() => measure());
     };
     document.addEventListener("fullscreenchange", onFull);
@@ -142,8 +130,6 @@ export function FidgetApp() {
       unbind();
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
@@ -159,14 +145,11 @@ export function FidgetApp() {
     const root = document.querySelector(".fallroom-root");
     if (root instanceof HTMLElement) applyVisualLock(root);
     if (linked) {
-      sealed.current = true;
       void tryLockOrientation(false).finally(() => {
         const node = document.querySelector(".fallroom-root");
         if (node instanceof HTMLElement) applyVisualLock(node);
         setVp(lockedSize());
       });
-    } else if (sealed.current) {
-      void tryLockOrientation(captureView().portrait);
     }
     setMenu(null);
   }, [linked]);
@@ -176,30 +159,10 @@ export function FidgetApp() {
   }, []);
   menuRef.current = openMenu;
 
-  const goFull = useCallback(() => {
-    void tryLockOrientation(captureView().portrait).finally(() => {
-      const root = document.querySelector(".fallroom-root");
-      if (root instanceof HTMLElement) applyVisualLock(root);
-    });
-  }, []);
-
   const onLanded = useCallback(() => {
-    if (sealed.current) return;
-    sealed.current = true;
-    goFull();
-    const retry = () => {
-      const doc = document as Document & { webkitFullscreenElement?: Element | null };
-      if (document.fullscreenElement || doc.webkitFullscreenElement) {
-        window.removeEventListener("pointerdown", retry);
-        const name = captureView().portrait ? "portrait-primary" : "landscape-primary";
-        const orientation = screen.orientation as (ScreenOrientation & { lock?: (orientation: string) => Promise<void> }) | undefined;
-        void orientation?.lock?.(name).catch(() => {});
-        return;
-      }
-      goFull();
-    };
-    window.addEventListener("pointerdown", retry);
-  }, [goFull]);
+    const root = document.querySelector(".fallroom-root");
+    if (root instanceof HTMLElement) applyVisualLock(root);
+  }, []);
 
   const onFps = useCallback(
     (fps: number) => {
@@ -219,7 +182,7 @@ export function FidgetApp() {
     setMuted((current) => {
       const next = !current;
       audio.setMuted(next);
-      window.localStorage.setItem("fallroom-muted", next ? "1" : "0");
+      writeStorage("fallroom-muted", next ? "1" : "0");
       setRate(audio.sampleRate());
       return next;
     });
@@ -250,10 +213,19 @@ export function FidgetApp() {
     setMode("room");
   };
 
+  /** Start camera survey on explicit user tap (never cold-prompt on initial page load). */
   const chooseLive = () => {
     audio.unlock();
     void requestMotion();
-    if (!live) void import("@/fidget/survey").then((mod) => mod.refreshSurvey());
+    if (!live) {
+      void import("@/fidget/survey").then((mod) => {
+        if (!surveyStopRef.current) {
+          surveyStopRef.current = mod.startSurvey();
+        } else {
+          mod.refreshSurvey();
+        }
+      });
+    }
     setLive((current) => !current);
   };
 
@@ -269,27 +241,19 @@ export function FidgetApp() {
   };
 
   if (mode === "pad") {
-    return <Pad code={pairCode} onLeave={leavePad} />;
+    return (
+      <Suspense fallback={<div className="fallroom-boot" />}>
+        <Pad code={pairCode} onLeave={leavePad} />
+      </Suspense>
+    );
   }
 
   return (
     <>
-      <ViewBoundary key={live ? "live" : engine}>
+      <ViewBoundary key={live ? "live" : "room"}>
         {live ? (
           <Suspense fallback={<div className="fallroom-boot" />}>
             <WorldStage width={vp.w} height={vp.h} onFps={onFps} worldRef={worldRef} />
-          </Suspense>
-        ) : engine === "gss" ? (
-          <Suspense fallback={<div className="fallroom-boot" />}>
-            <GssStage
-              dark={dark}
-              width={vp.w}
-              height={vp.h}
-              onLanded={onLanded}
-              onFps={onFps}
-              worldRef={worldRef}
-              onMenu={openMenu}
-            />
           </Suspense>
         ) : (
           <Suspense fallback={<div className="fallroom-boot" />}>
@@ -311,28 +275,15 @@ export function FidgetApp() {
         </button>
       ) : (
         <>
-          <div className="engine-switch" role="group" aria-label="Renderer">
+          <div className="engine-switch" role="group" aria-label="View">
             <button
               type="button"
-              aria-pressed={!live && engine === "three"}
+              aria-pressed={!live}
               onClick={() => {
                 setLive(false);
-                setEngine("three");
-                window.localStorage.setItem("fallroom-engine", "three");
               }}
             >
-              three.js
-            </button>
-            <button
-              type="button"
-              aria-pressed={!live && engine === "gss"}
-              onClick={() => {
-                setLive(false);
-                setEngine("gss");
-                window.localStorage.setItem("fallroom-engine", "gss");
-              }}
-            >
-              GSS
+              Room
             </button>
             <button type="button" aria-pressed={live} onClick={chooseLive}>
               Camera{out > 0 ? ` ${out}` : ""}
@@ -354,7 +305,7 @@ export function FidgetApp() {
             onToggleDark={() => {
               setDark((current) => {
                 const next = !current;
-                window.localStorage.setItem("fallroom-dark", next ? "1" : "0");
+                writeStorage("fallroom-dark", next ? "1" : "0");
                 return next;
               });
             }}

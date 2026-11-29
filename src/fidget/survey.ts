@@ -135,7 +135,7 @@ function merge(base: Surf[], extra: Surf[]) {
 }
 
 function tick(now: number) {
-  if (now - sampleAt > 110) {
+  if (!document.hidden && now - sampleAt > 110) {
     sampleAt = now;
     const live = video.readyState >= 2 && video.videoWidth > 2;
     if (!live) {
@@ -158,7 +158,7 @@ function tick(now: number) {
         const look = surveyLook();
         const base = readSurfaces(shot.data, shot.width, shot.height, look, now);
         const extra = absorb(shot.data, shot.width, shot.height, look, now);
-        setSurfaces(lockedSurfaces(merge(base, extra)));
+        setSurfaces(lockedSurfaces(merge(base, extra), { x: look.fx, y: look.fy, z: look.fz }));
       }
     }
   }

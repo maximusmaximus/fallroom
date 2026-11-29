@@ -27,6 +27,7 @@ export function finishOf(kind: string): Finish {
     const n = Number(material.match(/[\d.]+/)?.[0] ?? 0.3);
     return { rough: Math.min(0.65, 0.08 + n), metal: 0.92, glass: 0 };
   }
+  if (material.startsWith("gem")) return { rough: 0.04, metal: 0.06, glass: 0.78 };
   if (material === "ice") return { rough: 0.04, metal: 0, glass: 0.7 };
   if (material.startsWith("jelly")) return { rough: 0.18, metal: 0, glass: 0.42 };
   if (material.startsWith("glass")) {

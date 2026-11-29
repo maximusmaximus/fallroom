@@ -1,6 +1,6 @@
-import { isHeavyGlass, isTranslucentBall, KINDS, PIECE, sizeOf, type Kind } from "@/fidget/pieces";
-import { currentSurfaces, liveRadius, stepOutside, type Escapee } from "@/fidget/outside";
-import { dropOnView } from "@/fidget/lens";
+import { FAMILY_KINDS, isTranslucentBall, KINDS, PIECE, type Kind } from "@/fidget/pieces";
+import { areaExposedAt, currentSurfaces, latestMappedSurface, liveRadius, stepOutside, type Escapee } from "@/fidget/outside";
+import { dropInCurrentView, dropOnView } from "@/fidget/lens";
 import { clearTune, remote, setTune, takeCommands, tune, type Act, type SceneAct } from "@/fidget/remote";
 import { tilt } from "@/fidget/tilt";
 
@@ -150,6 +150,12 @@ export type World = {
   back: BackWall;
   /** Toys that passed out through the door and now fall in the camera view. */
   escaped: Escapee[];
+  /** Timestamp of last toy dropped into camera space (enforces 25% reduced cadence). */
+  lastSpillAt: number;
+  /** Counter for 25% pass-through rate when toys reach the door/backwall. */
+  spillTick: number;
+  /** Last camera exposedStamp handled by stepCameraDrops. */
+  handledExposeAt: number;
 };
 
 const G = 16;
@@ -176,8 +182,6 @@ export function roomFor(width: number, height: number): Room {
   const w = h * aspect;
   return { halfW: w / 2, halfD: w, height: h };
 }
-
-type V3n = { x: number; y: number; z: number };
 
 function cameraBasis(room: Room) {
   const pitch = (10 * Math.PI) / 180;
@@ -224,7 +228,7 @@ export function measureDoor(room: Room): Pick<Door, "height" | "width" | "hingeX
     height *= 0.17 / frac;
   }
   const bottom = projectNdcY(room, 0, z);
-  let frac = (projectNdcY(room, height, z) - bottom) / 2;
+  const frac = (projectNdcY(room, height, z) - bottom) / 2;
   if (frac < 0.15) height *= 0.15 / Math.max(frac, 0.02);
   const cap = room.height * 0.92;
   if (height > cap) height = cap;
@@ -377,7 +381,9 @@ function paint(kind: Kind, salt: number) {
   const c = (1 - Math.abs(2 * ll - 1)) * s;
   const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
   const m = ll - c / 2;
-  let rr = 0, gg = 0, bb = 0;
+  let rr: number;
+  let gg: number;
+  let bb: number;
   if (h < 60) [rr, gg, bb] = [c, x, 0];
   else if (h < 120) [rr, gg, bb] = [x, c, 0];
   else if (h < 180) [rr, gg, bb] = [0, c, x];
@@ -412,7 +418,7 @@ function shuffle<T>(list: T[], salt: number) {
 
 function makeBody(i: number, kind: Kind, radius: number, shard: boolean, spare: boolean, crowd = false): Body {
   const piece = PIECE[kind];
-  const ink = !shard && piece.paint ? piece.paint : null;
+  const ink = !shard && piece.iridescent ? "spectral" : null;
   const color = ink ? piece.color : paint(kind, i * 17 + 3);
   return {
     i,
@@ -420,7 +426,7 @@ function makeBody(i: number, kind: Kind, radius: number, shard: boolean, spare: 
     kind,
     tag: piece.tag,
     material: piece.material,
-    size: sizeOf(kind, radius),
+    size: "",
     color,
     base: color,
     r: radius,
@@ -442,7 +448,7 @@ function makeBody(i: number, kind: Kind, radius: number, shard: boolean, spare: 
     hidden: shard || spare,
     spare,
     mass: Math.max(0.22, radius * radius * radius * 10),
-    rest: 0.34,
+    rest: piece.restitution,
     gravity: 1,
     freezeUntil: 0,
     thrownUntil: 0,
@@ -508,50 +514,59 @@ function emptyLiquid(): Liquid {
   };
 }
 
+function pickFromFamily(kinds: Kind[], count: number, salt: number): Kind[] {
+  const out: Kind[] = [];
+  let pool = shuffle(kinds, salt);
+  for (let n = 0; n < count; n++) {
+    if (n > 0 && n % kinds.length === 0) pool = shuffle(kinds, salt + n * 31);
+    out.push(pool[n % pool.length]!);
+  }
+  return out;
+}
+
 export function createWorld(width: number, height: number): World {
   const room = roomFor(width, height);
   const salt = (Math.floor(performance.now()) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
-  const heavy = shuffle(
-    KINDS.filter((kind) => kind !== "prism" && isHeavyGlass(kind)),
-    salt + 11,
-  );
-  const light = shuffle(
-    KINDS.filter((kind) => kind !== "prism" && kind !== "aureole" && kind !== "arc" && !isHeavyGlass(kind)),
-    salt + 29,
-  );
-  const prism: Kind = "prism";
-  const glassSet: Kind[] = [prism, ...heavy.slice(0, 3), ...light.slice(0, 6)];
-  const crowdKinds = shuffle([...KINDS, ...KINDS], salt + 71).slice(0, 40);
-  const batch = [...shuffle(glassSet, salt + 47), ...crowdKinds];
+  // Balanced shape distribution: equal spheres (10), cubes (10), triangles (10), other polygons (10),
+  // plus a few bent curved pipes (4) and gem-looking stones (6) = 50 pieces total.
+  const balanced: Kind[] = [
+    ...pickFromFamily(FAMILY_KINDS.sphere, 10, salt + 11),
+    ...pickFromFamily(FAMILY_KINDS.cube, 10, salt + 23),
+    ...pickFromFamily(FAMILY_KINDS.triangle, 10, salt + 37),
+    ...pickFromFamily(FAMILY_KINDS.polygon, 10, salt + 53),
+    ...pickFromFamily(FAMILY_KINDS.pipe, 4, salt + 71),
+    ...pickFromFamily(FAMILY_KINDS.gem, 6, salt + 89),
+  ];
+  const batch = shuffle(balanced, salt + 101);
   const radii = batch.map((_, n) => {
     const u = hash((salt + n * 19) >>> 0);
     const v = hash((salt + n * 23 + 1) >>> 0);
     const w = hash((salt + n * 31 + 2) >>> 0);
-    return 0.035 + u * 0.12 + v * v * 0.42 + w * w * w * 1.25;
+    return 0.04 + u * 0.12 + v * v * 0.4 + w * w * w * 1.15;
   });
   const volume = room.halfW * 2 * room.height * room.halfD * 2;
-  const glassVol = radii.slice(0, glassSet.length).reduce((sum, r) => sum + (4 / 3) * Math.PI * r * r * r, 0);
-  let fit = Math.cbrt((volume * 0.25) / Math.max(glassVol, 1e-6));
-  const peak = Math.max(...radii.slice(0, glassSet.length)) * fit;
+  const sampleVol = radii.slice(0, 10).reduce((sum, r) => sum + (4 / 3) * Math.PI * r * r * r, 0);
+  let fit = Math.cbrt((volume * 0.25) / Math.max(sampleVol, 1e-6));
+  const peak = Math.max(...radii.slice(0, 10)) * fit;
   const roomCap = room.halfW * 0.78;
   if (peak > roomCap) fit *= roomCap / peak;
   fit *= 0.5;
   const maxPiece = room.halfW * 0.39;
   const sized = (n: number) => {
-    const wobble = 0.32 + hash((salt + n * 53 + 9) >>> 0) * 1.35;
-    return Math.min(maxPiece, Math.max(0.035, (radii[n] ?? 0.2) * fit * wobble));
+    const wobble = 0.36 + hash((salt + n * 53 + 9) >>> 0) * 1.28;
+    return Math.min(maxPiece, Math.max(0.04, (radii[n] ?? 0.2) * fit * wobble));
   };
   const bodies: Body[] = [];
   let i = 0;
   for (let n = 0; n < batch.length; n++) {
     const kind = batch[n] ?? "bakelite";
-    const crowd = n >= glassSet.length;
-    const body = makeBody(i++, kind, sized(n), false, false, crowd);
+    const body = makeBody(i++, kind, sized(n), false, false, false);
     drop(body, room, n * 23 + salt);
     bodies.push(body);
   }
+  const sparePool = shuffle([...KINDS], salt + 131);
   for (let n = 0; n < SPARES; n++) {
-    const kind = light[n % light.length] ?? "bakelite";
+    const kind = sparePool[n % sparePool.length] ?? "bakelite";
     bodies.push(makeBody(i++, kind, sized(batch.length + n), false, true));
   }
   for (let n = 0; n < SHARDS; n++) {
@@ -571,29 +586,10 @@ export function createWorld(width: number, height: number): World {
     door: { angle: 0, angVel: 0, ...measureDoor(room) },
     back: { age: 0, released: false, angle: 0, angVel: 0, ...measureBack(room) },
     escaped: [],
+    lastSpillAt: 0,
+    spillTick: 0,
+    handledExposeAt: 0,
   };
-}
-
-/** Hide the extra pile while GSS is showing, so those toys are not invisible colliders. */
-export function parkCrowd(world: World) {
-  world.crowdAwake = false;
-  for (const body of world.bodies) {
-    if (!body.crowd || body.hidden) continue;
-    body.parked = true;
-    hide(body);
-  }
-}
-
-/** Drop the extra pile back in. Already-popped toys stay gone. */
-export function releaseCrowd(world: World) {
-  world.crowdAwake = true;
-  let salt = performance.now();
-  for (const body of world.bodies) {
-    if (!body.crowd || !body.parked) continue;
-    body.parked = false;
-    drop(body, world.room, salt);
-    salt += 17;
-  }
 }
 
 function gravity() {
@@ -658,15 +654,68 @@ function restock(world: World) {
   world.rev += 1;
 }
 
+/** Reduced camera-view fall cadence (25% of raw spill rate). */
+const CAMERA_DROP_COOLDOWN_MS = 2600;
+const CAMERA_EXPOSE_DROP_MS = 3200;
+const CAMERA_IDLE_DROP_MS = 6400;
+const MAX_ESCAPED = 20;
+
 let spillSerial = 1;
 
-/** Leave the passage and drop into the camera's room, in front of the lens. */
+function pushEscapee(world: World, body: Body, spot: { x: number; y: number; z: number }) {
+  if (!world.escaped) world.escaped = [];
+  if (world.escaped.length >= MAX_ESCAPED) {
+    // Recycle oldest non-grabbed item so the camera space stays responsive and balanced
+    const oldIdx = world.escaped.findIndex((item) => !item.grabbed);
+    if (oldIdx >= 0) world.escaped.splice(oldIdx, 1);
+  }
+  const rest = Math.max(0.44, Math.min(0.64, body.rest * 1.15));
+  world.escaped.push({
+    i: spillSerial++,
+    kind: body.kind,
+    tag: body.tag,
+    color: body.base || body.color,
+    r: body.r,
+    scale: Math.max(0.4, Math.min(body.scale, 1.35)),
+    x: spot.x,
+    y: spot.y,
+    z: spot.z,
+    vx: body.vx * 0.08,
+    vy: Math.min(-0.2, body.vy * 0.14),
+    vz: body.vz * 0.06,
+    rx: body.rx,
+    ry: body.ry,
+    rz: body.rz,
+    sx: body.sx * 0.45 + (Math.random() - 0.5) * 1.2,
+    sy: body.sy * 0.45 + (Math.random() - 0.5) * 1.2,
+    sz: body.sz * 0.45 + (Math.random() - 0.5) * 1.2,
+    mass: body.mass,
+    rest,
+    grabbed: false,
+    placed: 1,
+    waiting: 0,
+  });
+}
+
+/**
+ * Leave the passage and drop into the camera's room, throttled to 25% frequency so drops
+ * feel deliberate and bouncy rather than flooding the view.
+ */
 function spill(
   world: World,
   body: Body,
-  mouth?: { x0: number; width: number; height: number },
+  _mouth?: { x0: number; width: number; height: number },
 ) {
   if (body.hidden || body.spare || body.grabbed || body.parked) return;
+  const now = performance.now();
+  world.spillTick += 1;
+  // 25% pass rate + cooldown; non-passing items bounce gently back inside the room
+  if (world.spillTick % 4 !== 1 || now - world.lastSpillAt < CAMERA_DROP_COOLDOWN_MS) {
+    body.z = Math.max(body.z, -world.room.halfD + body.r * body.scale + 0.06);
+    body.vz = Math.abs(body.vz) * Math.max(0.45, body.rest) + 0.35;
+    return;
+  }
+  world.lastSpillAt = now;
   if (!world.escaped) world.escaped = [];
   const frame = portalFrame(world);
   const across = Math.max(0.08, Math.min(0.92, (body.x - (frame.cx - frame.width * 0.5)) / Math.max(0.08, frame.width)));
@@ -675,34 +724,40 @@ function spill(
   const crop = coverCrop(aspect, frame.width / Math.max(0.05, frame.height));
   const u = crop.ou + across * crop.cu;
   const v = crop.ov + up * crop.cv;
-  const rad = liveRadius({ r: body.r, scale: Math.max(0.35, Math.min(body.scale, 1.4)) });
-  const spot = dropOnView(u, v, aspect, currentSurfaces(), rad);
-  world.escaped.push({
-    i: spillSerial++,
-    kind: body.kind,
-    tag: body.tag,
-    color: body.base || body.color,
-    r: body.r,
-    scale: Math.max(0.35, Math.min(body.scale, 1.4)),
-    x: spot.x,
-    y: spot.y,
-    z: spot.z,
-    vx: body.vx * 0.08,
-    vy: Math.min(-0.15, body.vy * 0.15),
-    vz: body.vz * 0.05,
-    rx: body.rx,
-    ry: body.ry,
-    rz: body.rz,
-    sx: body.sx * 0.4,
-    sy: body.sy * 0.4,
-    sz: body.sz * 0.4,
-    mass: body.mass,
-    rest: body.rest,
-    grabbed: false,
-  });
+  const rad = liveRadius({ r: body.r, scale: Math.max(0.4, Math.min(body.scale, 1.35)) });
+  const spot = dropOnView(u, v, aspect, currentSurfaces(), rad, world.escaped);
+  pushEscapee(world, body, spot);
   hide(body);
   const solids = world.bodies.filter((item) => !item.shard && !item.hidden && !item.spare);
   if (solids.length === 0) restock(world);
+}
+
+/**
+ * Called while Camera view is open. Drops items into newly exposed camera areas and newly
+ * mapped surfaces at the reduced 25% cadence so moving the camera populates new surfaces.
+ */
+export function stepCameraDrops(world: World, aspect: number, now = performance.now()): boolean {
+  const exposedAt = areaExposedAt();
+  const newlyExposed = exposedAt > world.handledExposeAt;
+  const elapsed = now - world.lastSpillAt;
+  const cooldown = newlyExposed ? CAMERA_EXPOSE_DROP_MS : CAMERA_IDLE_DROP_MS;
+  if (elapsed < cooldown) return false;
+  if (!newlyExposed && world.escaped.length >= 10) return false;
+
+  // Pick a balanced visible toy from the room (or cycle balanced families if room is low)
+  const candidates = world.bodies.filter((item) => !item.shard && !item.hidden && !item.spare && !item.grabbed);
+  const body = candidates[Math.floor(Math.random() * candidates.length)];
+  if (!body) return false;
+
+  const rad = liveRadius({ r: body.r, scale: Math.max(0.4, Math.min(body.scale, 1.35)) });
+  const spot = dropInCurrentView(aspect, currentSurfaces(), world.escaped, rad, latestMappedSurface());
+  pushEscapee(world, body, spot);
+  hide(body);
+  world.lastSpillAt = now;
+  if (newlyExposed) world.handledExposeAt = exposedAt;
+  const solids = world.bodies.filter((item) => !item.shard && !item.hidden && !item.spare);
+  if (solids.length === 0) restock(world);
+  return true;
 }
 
 function hexRgb(hex: string) {
@@ -1409,7 +1464,7 @@ function duplicate(world: World, body: Body) {
   spare.kind = body.kind;
   spare.tag = body.tag;
   spare.material = body.material;
-  spare.size = sizeOf(body.kind, body.r);
+  spare.size = "";
   spare.ink = body.ink;
   spare.color = body.base;
   spare.base = body.base;
@@ -1464,13 +1519,11 @@ function act(world: World, op: Act, id: number, kind?: string | null) {
   }
   if (op === "grow") {
     body.r = Math.min(world.room.halfW * 0.39, body.r * 1.22);
-    body.size = sizeOf(body.kind, body.r);
     world.rev += 1;
     return;
   }
   if (op === "shrink") {
     body.r = Math.max(0.035, body.r * 0.82);
-    body.size = sizeOf(body.kind, body.r);
     world.rev += 1;
     return;
   }
@@ -1826,12 +1879,12 @@ function platePair(plate: Body, ball: Body, hits: Hit[], now: number) {
   const radial = Math.hypot(L.x, L.y);
   let nx = 0;
   let ny = 0;
-  let nz = 1;
-  let dist = 0;
-  let inside = false;
-  let cx = 0;
-  let cy = 0;
-  let cz = clamp(L.z, -H, H);
+  let nz: number;
+  let dist: number;
+  let inside: boolean;
+  let cx: number;
+  let cy: number;
+  let cz: number;
   if (radial < 1e-6) {
     dist = Math.abs(Math.abs(L.z) - H);
     nz = L.z >= 0 ? 1 : -1;
@@ -2357,8 +2410,8 @@ export function step(world: World, dt: number): Hit[] {
     }
     const speed = Math.hypot(body.vx, body.vy, body.vz);
     const air = body.y > body.r * body.scale + 0.2 ? clamp((speed - 0.15) / 1.6, 0, 1) : 0;
-    const glow = body.kind === "flare" ? 0.35 + body.glow : body.glow;
-    if (!body.ink) body.color = saturate(body.base, Math.max(air, glow * 0.65));
+    const glow = body.kind === "neon" ? 0.35 + body.glow : body.glow;
+    if (!body.ink) body.color = air > 0.01 || glow > 0.01 ? saturate(body.base, Math.max(air, glow * 0.65)) : body.base;
   }
   if (!world.landed) {
     const solids = world.bodies.filter((body) => !body.shard && !body.spare);

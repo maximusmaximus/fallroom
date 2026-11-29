@@ -507,32 +507,26 @@ html[data-theme="dark"] #root,
   box-shadow: inset 0 0 0 1px var(--color-line);
 }
 
-.pad-shapes i[data-shape="brass"],
-.pad-shapes i[data-shape="felt"] {
-  border-radius: 0.2rem;
-}
-
 .pad-shapes i[data-shape="bakelite"],
-.pad-shapes i[data-shape="neon"] {
-  border-radius: 999px;
-  height: 1.5rem;
+.pad-shapes i[data-shape="felt"],
+.pad-shapes i[data-shape="hammer"],
+.pad-shapes i[data-shape="ice"] {
+  border-radius: 0.22rem;
 }
 
-.pad-shapes i[data-shape="celadon"],
-.pad-shapes i[data-shape="jade"] {
+.pad-shapes i[data-shape="tetra"],
+.pad-shapes i[data-shape="pyramid"],
+.pad-shapes i[data-shape="wedge"],
+.pad-shapes i[data-shape="celadon"] {
   border-radius: 0;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  clip-path: polygon(50% 4%, 100% 96%, 0 96%);
 }
 
-.pad-shapes i[data-shape="copper"],
-.pad-shapes i[data-shape="chrome"],
-.pad-shapes i[data-shape="mercury"] {
-  border-radius: 0.15rem;
-  transform: rotate(45deg) scale(0.8);
-}
-
-.pad-shapes i[data-shape="hammer"] {
-  border-radius: 0.2rem;
+.pad-shapes i[data-shape="octa"],
+.pad-shapes i[data-shape="dodeca"],
+.pad-shapes i[data-shape="icosa"] {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 96% 28%, 82% 96%, 18% 96%, 4% 28%);
 }
 
 .pad-shapes i[data-shape="prism"] {
@@ -540,16 +534,20 @@ html[data-theme="dark"] #root,
   clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
 }
 
-.pad-shapes i[data-shape="aureole"] {
-  background: transparent !important;
-  box-shadow: inset 0 0 0 0.28rem #f0d078, inset 0 0 0 1px var(--color-line);
+.pad-shapes i[data-shape="elbow"],
+.pad-shapes i[data-shape="scurve"],
+.pad-shapes i[data-shape="arch"] {
+  border-radius: 0.7rem 0.7rem 0.18rem 0.18rem;
+  height: 0.75rem;
+  align-self: end;
 }
 
-.pad-shapes i[data-shape="arc"] {
-  border-radius: 0.7rem 0.7rem 0 0;
-  border-bottom: 0;
-  height: 0.7rem;
-  align-self: end;
+.pad-shapes i[data-shape="diamond"],
+.pad-shapes i[data-shape="emerald"],
+.pad-shapes i[data-shape="ruby"],
+.pad-shapes i[data-shape="amethyst"] {
+  border-radius: 0;
+  clip-path: polygon(25% 4%, 75% 4%, 100% 38%, 50% 98%, 0 38%);
 }
 
 .pad-stage {

@@ -4,25 +4,24 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { audio } from "@/fidget/audio";
 import { probeImage, shadeToy } from "@/fidget/cameralight";
-import { projectLens, pickOutside, placeOutside } from "@/fidget/lens";
-import { stepPendant, bouncePendant } from "@/fidget/lamp";
-import { DIST, HOLD_MS, PITCH, place, ray } from "@/fidget/look";
-import { PIECE, type Kind } from "@/fidget/pieces";
+import { computeOutsideFlick, pickOutside, placeOutside, projectLens } from "@/fidget/lens";
+import { bouncePendant, stepPendant } from "@/fidget/lamp";
+import { DIST, HOLD_MS, PITCH, place } from "@/fidget/look";
 import { detectDevice } from "@/fidget/quality";
 import { remote } from "@/fidget/remote";
+import { createShapeMaterial, sharedGeometry } from "@/fidget/shapes";
 import {
   bodyById,
+  cameraAspect,
   createWorld,
   explodeBody,
+  gravityNow,
   gssWorld,
+  hitPicture,
   pick,
-  releaseCrowd,
+  portalFrame,
   roomFor,
   step,
-  gravityNow,
-  hitPicture,
-  cameraAspect,
-  portalFrame,
   type Body,
   type World,
 } from "@/fidget/sim";
@@ -44,155 +43,12 @@ type Grab = {
   lastT: number;
   u: number;
   v: number;
+  du: number;
+  dv: number;
   vx: number;
   vy: number;
   vz: number;
 };
-
-type Finish =
-  | { family: "matte"; rough: number }
-  | { family: "metal"; rough: number; tint: string | null }
-  | { family: "glass"; ior: number; rough: number; tint: string | null }
-  | { family: "jelly"; rough: number };
-
-function finishOf(material: string): Finish {
-  if (material === "ice") return { family: "glass", ior: 1.31, rough: 0.22, tint: "#cfeaff" };
-  if (material === "chrome") return { family: "metal", rough: 0.05, tint: "#f2f6f8" };
-  if (material === "gold") return { family: "metal", rough: 0.2, tint: "#d4af37" };
-  if (material.startsWith("jelly")) {
-    const density = Number(material.match(/[\d.]+/)?.[0] ?? 0.3);
-    return { family: "jelly", rough: 0.08 + density * 0.15 };
-  }
-  if (material.startsWith("metal")) {
-    const rough = Number(material.match(/[\d.]+/)?.[0] ?? 0.3);
-    return { family: "metal", rough, tint: null };
-  }
-  if (material.startsWith("glass")) {
-    const tint = material.match(/#[0-9a-fA-F]{6}/)?.[0] ?? null;
-    const nums = [...material.matchAll(/(\d+\.?\d*)/g)].map((hit) => Number(hit[1]));
-    const ior = nums.find((n) => n >= 1 && n <= 3) ?? 1.5;
-    const named = material.match(/(?:frosted|wavy|hammered|blurred)\s+([\d.]+)/);
-    const rough = named ? Number(named[1]) : (nums.find((n) => n < 1) ?? 0);
-    return { family: "glass", ior, rough: Math.min(0.8, rough), tint };
-  }
-  return { family: "matte", rough: 0.86 };
-}
-
-function starGeometry(radius: number) {
-  const shape = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rad = (i % 2 === 0 ? 1 : 0.42) * radius;
-    const x = Math.cos(a) * rad;
-    const y = -Math.sin(a) * rad;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  shape.closePath();
-  const depth = radius * 0.32;
-  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 1 });
-  geo.translate(0, 0, -depth / 2);
-  return geo;
-}
-
-function geometryFor(body: Body, software: boolean) {
-  const r = body.r;
-  const seg = software ? 12 : 28;
-  if (body.shard) return new THREE.SphereGeometry(r, seg, seg);
-  switch (body.kind as Kind) {
-    case "bakelite":
-    case "felt":
-    case "hammer":
-      return new THREE.BoxGeometry(r * 1.55, r * 1.55, r * 1.55);
-    case "brass":
-    case "copper":
-    case "porcelain":
-      return new THREE.CylinderGeometry(r * 0.72, r * 0.72, r * 1.7, seg);
-    case "celadon":
-      return new THREE.ConeGeometry(r, r * 1.7, seg);
-    case "rubber":
-      return new THREE.CapsuleGeometry(r * 0.45, r * 1.2, software ? 4 : 8, seg);
-    case "flare":
-      return new THREE.TorusGeometry(r * 0.85, r * 0.28, software ? 8 : 16, software ? 16 : 32);
-    case "prism":
-      return starGeometry(r);
-    case "aureole":
-      return new THREE.TorusGeometry(r * 0.81, r * 0.19, software ? 8 : 12, software ? 16 : 28);
-    case "arc":
-      return new THREE.TorusGeometry(r * 0.8, r * 0.12, software ? 6 : 10, software ? 12 : 20, Math.PI);
-    default:
-      return new THREE.SphereGeometry(r, seg, seg);
-  }
-}
-
-function materialFor(body: Body, software: boolean) {
-  const piece = PIECE[body.kind];
-  const spectral = !body.shard && !!body.ink;
-  const finish = finishOf(body.shard ? "matte()" : piece.material);
-  const color = new THREE.Color(spectral ? "#f4f7ff" : body.color);
-  if (body.shard) {
-    return new THREE.MeshPhysicalMaterial({
-      color,
-      roughness: 0.28,
-      metalness: 0,
-      transparent: true,
-      opacity: 0.22,
-      transmission: software ? 0 : 0.55,
-      thickness: body.r,
-      depthWrite: false,
-    });
-  }
-  if (finish.family === "glass") {
-    const shown = spectral ? new THREE.Color("#f4f7ff") : color;
-    return new THREE.MeshPhysicalMaterial({
-      color: shown,
-      roughness: Math.max(0.02, finish.rough),
-      metalness: 0,
-      transmission: software ? 0 : 0.72,
-      thickness: Math.max(0.05, body.r * 1.4),
-      ior: finish.ior,
-      transparent: software || spectral,
-      opacity: software ? 0.72 : 1,
-      depthWrite: true,
-      iridescence: spectral ? 1 : 0,
-      iridescenceIOR: 1.4,
-      attenuationColor: shown,
-      attenuationDistance: Math.max(0.15, body.r * 2.2),
-      envMapIntensity: 1.15,
-    });
-  }
-  if (finish.family === "jelly") {
-    return new THREE.MeshPhysicalMaterial({
-      color,
-      emissive: color.clone(),
-      emissiveIntensity: body.kind === "flare" ? 0.55 : 0.28,
-      roughness: finish.rough,
-      metalness: 0,
-      transmission: software ? 0 : 0.92,
-      thickness: Math.max(0.04, body.r),
-      ior: 1.2,
-      transparent: true,
-      opacity: software ? 0.72 : 0.9,
-      depthWrite: true,
-    });
-  }
-  if (finish.family === "metal") {
-    const tint = finish.tint ? new THREE.Color(finish.tint) : color;
-    return new THREE.MeshPhysicalMaterial({
-      color: spectral ? new THREE.Color("#ffffff") : tint,
-      roughness: finish.rough,
-      metalness: 1,
-      iridescence: spectral ? 1 : 0,
-      iridescenceIOR: 1.7,
-      envMapIntensity: 1.25,
-    });
-  }
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: finish.rough,
-    metalness: 0,
-  });
-}
 
 const PAPER = Math.floor(Math.random() * 7);
 const PAPER_HUE = Math.random() * 360;
@@ -320,6 +176,16 @@ function wallTexture(dark: boolean) {
   return tex;
 }
 
+function disposeObjectTree(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    mesh.geometry?.dispose();
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+    else mat?.dispose();
+  });
+}
+
 function WallPaint({ map, floor }: { map: THREE.Texture; floor?: boolean }) {
   return (
     <meshPhysicalMaterial
@@ -346,56 +212,91 @@ function Studio({ software }: { software: boolean }) {
     if (software) return;
     const pmrem = new THREE.PMREMGenerator(gl);
     const room = new RoomEnvironment();
-    const target = pmrem.fromScene(room, 0.04);
+    const target = pmrem.fromScene(room, 0.03);
     scene.environment = target.texture;
     return () => {
+      if (scene.environment === target.texture) scene.environment = null;
       target.dispose();
+      disposeObjectTree(room);
       room.clear();
       pmrem.dispose();
-      if (scene.environment === target.texture) scene.environment = null;
     };
   }, [gl, scene, software]);
   return null;
 }
 
+/**
+ * Spatial parallax camera rig: gently sways and tilts the room in the opposite angle of
+ * the phone's orientation so the plaster room feels like a real 3D space behind the glass.
+ */
 function Rig({ world }: { world: World }) {
   const { camera } = useThree();
-  useFrame(() => {
+  const sway = useRef({ roll: 0, pitch: 0 });
+  const targetVec = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((_, delta) => {
     const cam = camera as THREE.PerspectiveCamera;
+    const dt = Math.min(0.05, delta);
+    const [gx, , gz] = gravityNow();
+    const targetRoll = THREE.MathUtils.clamp(gx, -0.95, 0.95);
+    const targetPitch = THREE.MathUtils.clamp(gz, -0.85, 0.85);
+    const blend = 1 - Math.exp(-5.8 * dt);
+    sway.current.roll += (targetRoll - sway.current.roll) * blend;
+    sway.current.pitch += (targetPitch - sway.current.pitch) * blend;
+
+    const r = sway.current.roll;
+    const p = sway.current.pitch;
     const y = world.room.height * 0.46;
-    cam.fov = 37;
-    cam.position.set(0, y + DIST * Math.sin(PITCH), DIST * Math.cos(PITCH));
-    cam.near = 0.05;
-    cam.far = 48;
-    cam.lookAt(0, y, 0);
-    cam.updateProjectionMatrix();
+
+    // Shift camera opposite the phone tilt & counter-roll its up vector so the room angles oppositely
+    const pitchAngle = PITCH - p * 0.16;
+    const lateral = Math.max(-world.room.halfW * 0.62, Math.min(world.room.halfW * 0.62, -r * 1.15));
+    const zDist = DIST * Math.cos(pitchAngle);
+    cam.position.set(lateral, y + DIST * Math.sin(pitchAngle), zDist);
+
+    const counterRoll = r * 0.11;
+    cam.up.set(Math.sin(counterRoll), Math.cos(counterRoll), 0);
+    targetVec.set(r * 0.18, y - p * 0.14, 0);
+    cam.lookAt(targetVec);
+
+    if (Math.abs(cam.fov - 37) > 0.01 || Math.abs(cam.near - 0.05) > 0.001 || Math.abs(cam.far - 48) > 0.01) {
+      cam.fov = 37;
+      cam.near = 0.05;
+      cam.far = 48;
+      cam.updateProjectionMatrix();
+    }
   });
   return null;
 }
 
-function RoomMesh({ world, dark }: { world: World; dark: boolean }) {
-  const tex = useMemo(() => wallTexture(dark), [dark]);
+function RoomMesh({ world, tex }: { world: World; tex: THREE.Texture }) {
   const floor = useRef<THREE.Mesh>(null);
   const left = useRef<THREE.Mesh>(null);
   const right = useRef<THREE.Mesh>(null);
-  useEffect(() => () => tex.dispose(), [tex]);
+  const ceiling = useRef<THREE.Mesh>(null);
   useFrame(() => {
     const w = world.room.halfW * 2;
-    const d = world.room.halfD * 2;
+    const d = world.room.halfD * 2 + 0.6;
     const h = world.room.height;
     const halfW = world.room.halfW;
-    floor.current?.scale.set(w, 0.08, d);
-    floor.current?.position.set(0, -0.04, 0);
-    left.current?.scale.set(0.06, h, d);
-    left.current?.position.set(-halfW - 0.03, h / 2, 0);
-    right.current?.scale.set(0.06, h, d);
-    right.current?.position.set(halfW + 0.03, h / 2, 0);
+    floor.current?.scale.set(w + 0.12, 0.08, d);
+    floor.current?.position.set(0, -0.04, 0.2);
+    ceiling.current?.scale.set(w + 0.12, 0.08, d);
+    ceiling.current?.position.set(0, h + 0.04, 0.2);
+    left.current?.scale.set(0.06, h + 0.16, d);
+    left.current?.position.set(-halfW - 0.03, h / 2, 0.2);
+    right.current?.scale.set(0.06, h + 0.16, d);
+    right.current?.position.set(halfW + 0.03, h / 2, 0.2);
   });
   return (
     <>
       <mesh ref={floor} receiveShadow>
         <boxGeometry args={[1, 1, 1]} />
         <WallPaint map={tex} floor />
+      </mesh>
+      <mesh ref={ceiling} receiveShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <WallPaint map={tex} />
       </mesh>
       <mesh ref={left} receiveShadow>
         <boxGeometry args={[1, 1, 1]} />
@@ -406,27 +307,6 @@ function RoomMesh({ world, dark }: { world: World; dark: boolean }) {
         <WallPaint map={tex} />
       </mesh>
     </>
-  );
-}
-
-function Passage({ world, dark }: { world: World; dark: boolean }) {
-  const geo = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(48 * 3), 3));
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(48 * 3), 3));
-    return g;
-  }, []);
-  const mesh = useRef<THREE.Mesh>(null);
-  useEffect(() => () => geo.dispose(), [geo]);
-  const darkRef = useRef(dark);
-  darkRef.current = dark;
-  useFrame(() => {
-    if (mesh.current) mesh.current.visible = false;
-  });
-  return (
-    <mesh ref={mesh} geometry={geo} renderOrder={1}>
-      <meshBasicMaterial vertexColors side={THREE.DoubleSide} toneMapped={false} />
-    </mesh>
   );
 }
 
@@ -473,7 +353,7 @@ function Door({ world }: { world: World }) {
     for (let i = 0; i < knuckles.length; i++) {
       const knuckle = knuckles[i];
       if (!knuckle) continue;
-      knuckle.position.set(0, door.height * spots[i], 0.02);
+      knuckle.position.set(0, door.height * spots[i]!, 0.02);
       knuckle.scale.set(1.35, Math.max(0.09, door.height * 0.11), 1.35);
     }
   });
@@ -509,12 +389,10 @@ function Door({ world }: { world: World }) {
   );
 }
 
-function BackBoards({ world, dark }: { world: World; dark: boolean }) {
-  const tex = useMemo(() => wallTexture(dark), [dark]);
+function BackBoards({ world, tex }: { world: World; tex: THREE.Texture }) {
   const backL = useRef<THREE.Mesh>(null);
   const backR = useRef<THREE.Mesh>(null);
   const backT = useRef<THREE.Mesh>(null);
-  useEffect(() => () => tex.dispose(), [tex]);
   useFrame(() => {
     const h = world.room.height;
     const halfW = world.room.halfW;
@@ -593,7 +471,7 @@ function HugeHinge({ world }: { world: World }) {
 }
 
 /** Floor hinge at the far wall. After thirty seconds the whole wall falls out through the back. */
-function FarWall({ world, dark }: { world: World; dark: boolean }) {
+function FarWall({ world, tex }: { world: World; tex: THREE.Texture }) {
   const pivot = useRef<THREE.Group>(null);
   useFrame(() => {
     const root = pivot.current;
@@ -603,73 +481,22 @@ function FarWall({ world, dark }: { world: World; dark: boolean }) {
   });
   return (
     <group ref={pivot}>
-      <BackBoards world={world} dark={dark} />
+      <BackBoards world={world} tex={tex} />
       <Door world={world} />
       <HugeHinge world={world} />
     </group>
   );
 }
 
-function BackPassage({ world, dark }: { world: World; dark: boolean }) {
-  const geo = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(48 * 3), 3));
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(48 * 3), 3));
-    return g;
-  }, []);
-  const mesh = useRef<THREE.Mesh>(null);
-  useEffect(() => () => geo.dispose(), [geo]);
-  const darkRef = useRef(dark);
-  darkRef.current = dark;
-  useFrame(() => {
-    if (mesh.current) mesh.current.visible = false;
-  });
-  return (
-    <mesh ref={mesh} geometry={geo} renderOrder={1} visible={false}>
-      <meshBasicMaterial vertexColors side={THREE.DoubleSide} toneMapped={false} />
-    </mesh>
-  );
-}
-
+/** Liquid pool shares scene.environment from Studio (no duplicate PMREMGenerator). */
 function Pool({ world, software }: { world: World; software: boolean }) {
   const mesh = useRef<THREE.Mesh>(null);
   const blob = useRef<THREE.Mesh>(null);
   const mat = useRef<THREE.MeshPhysicalMaterial>(null);
   const blobMat = useRef<THREE.MeshPhysicalMaterial>(null);
   const geo = useMemo(() => new THREE.BufferGeometry(), []);
-  const { gl } = useThree();
   useEffect(() => () => geo.dispose(), [geo]);
-  useEffect(() => {
-    let target: THREE.WebGLRenderTarget | null = null;
-    let room: RoomEnvironment | null = null;
-    let pmrem: THREE.PMREMGenerator | null = null;
-    try {
-      pmrem = new THREE.PMREMGenerator(gl);
-      room = new RoomEnvironment();
-      target = pmrem.fromScene(room, 0.02);
-      const tex = target.texture;
-      const apply = (m: THREE.MeshPhysicalMaterial | null) => {
-        if (!m) return;
-        m.envMap = tex;
-        m.needsUpdate = true;
-      };
-      apply(mat.current);
-      apply(blobMat.current);
-    } catch {
-      target?.dispose();
-      target = null;
-    }
-    return () => {
-      const tex = target?.texture;
-      if (tex) {
-        if (mat.current?.envMap === tex) mat.current.envMap = null;
-        if (blobMat.current?.envMap === tex) blobMat.current.envMap = null;
-      }
-      target?.dispose();
-      room?.clear();
-      pmrem?.dispose();
-    };
-  }, [gl]);
+
   useFrame(() => {
     const L = world.liquid;
     const show = L.pooled > 1e-6 && L.surfCount >= 9;
@@ -695,7 +522,7 @@ function Pool({ world, software }: { world: World; software: boolean }) {
       mat.current.thickness = depth * 1.5;
       mat.current.attenuationDistance = Math.max(0.04, depth);
       mat.current.opacity = software ? 0.66 : Math.min(0.7, 0.32 + Math.min(depth, 0.55) * 0.5);
-      mat.current.envMapIntensity = software ? 1.45 : 2.6;
+      mat.current.envMapIntensity = software ? 1.45 : 2.4;
     }
     const drop = blob.current;
     if (drop) {
@@ -709,7 +536,7 @@ function Pool({ world, software }: { world: World; software: boolean }) {
         blobMat.current.attenuationColor.setRGB(L.r, L.g, L.b, THREE.SRGBColorSpace);
         blobMat.current.thickness = Math.max(0.05, radius * 3);
         blobMat.current.attenuationDistance = Math.max(0.04, radius * 1.2);
-        blobMat.current.envMapIntensity = software ? 1.45 : 2.6;
+        blobMat.current.envMapIntensity = software ? 1.45 : 2.4;
       }
     }
   });
@@ -730,7 +557,7 @@ function Pool({ world, software }: { world: World; software: boolean }) {
           clearcoat={1}
           clearcoatRoughness={0.02}
           specularIntensity={1.2}
-          envMapIntensity={software ? 1.45 : 2.6}
+          envMapIntensity={software ? 1.45 : 2.4}
           emissive="#000000"
           depthWrite={false}
           side={THREE.DoubleSide}
@@ -750,7 +577,7 @@ function Pool({ world, software }: { world: World; software: boolean }) {
           clearcoat={1}
           clearcoatRoughness={0.03}
           specularIntensity={1.15}
-          envMapIntensity={software ? 1.45 : 2.6}
+          envMapIntensity={software ? 1.45 : 2.4}
           depthWrite={false}
         />
       </mesh>
@@ -762,15 +589,15 @@ function Toy({ body, software }: { body: Body; software: boolean }) {
   const group = useRef<THREE.Group>(null);
   const mat = useRef<THREE.Material>(null);
   const basis = useMemo(() => new THREE.Matrix4(), []);
-  const geom = useMemo(() => geometryFor(body, software), [body, software]);
-  const made = useMemo(() => materialFor(body, software), [body, software]);
-  useEffect(
-    () => () => {
-      geom.dispose();
-      made.dispose();
-    },
-    [geom, made],
+  // Unit-radius geometry cached globally in shapes.ts (do not dispose per instance)
+  const geom = useMemo(() => sharedGeometry(body.kind, body.shard, software), [body.kind, body.shard, software]);
+  const made = useMemo(
+    () => createShapeMaterial(body.kind, body.color, body.r, body.shard, software),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [body.kind, body.shard, software],
   );
+  useEffect(() => () => made.dispose(), [made]);
+
   useFrame(() => {
     const node = group.current;
     if (!node) return;
@@ -778,19 +605,18 @@ function Toy({ body, software }: { body: Body; software: boolean }) {
     node.visible = !hidden;
     if (hidden) return;
     node.position.set(body.x, body.y, body.z);
-    node.scale.setScalar(Math.max(0.001, body.scale));
-    const tiltX = body.kind === "flare" && !body.shard ? (78 * Math.PI) / 180 : 0;
-    const w = gssWorld(body.rx + tiltX, body.ry, body.rz);
-    basis.set(w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, 0, 0, 0, 1);
+    node.scale.setScalar(body.r * Math.max(0.001, body.scale));
+    const w = gssWorld(body.rx, body.ry, body.rz);
+    basis.set(w[0]!, w[1]!, w[2]!, 0, w[3]!, w[4]!, w[5]!, 0, w[6]!, w[7]!, w[8]!, 0, 0, 0, 0, 1);
     node.quaternion.setFromRotationMatrix(basis);
     const live = mat.current;
     if (!live) return;
     const spectral = !body.shard && !!body.ink;
     if (!spectral && "color" in live && live.color instanceof THREE.Color) live.color.set(body.color);
-    if ("emissive" in live && live.emissive instanceof THREE.Color && (body.kind === "flare" || body.kind === "neon")) {
+    if ("emissive" in live && live.emissive instanceof THREE.Color && (body.kind === "neon" || body.glow > 0.05)) {
       live.emissive.set(body.color);
       if ("emissiveIntensity" in live) {
-        live.emissiveIntensity = body.kind === "flare" ? 0.45 + body.glow * 0.9 : 0.22 + body.glow * 0.4;
+        live.emissiveIntensity = body.kind === "neon" ? 0.28 + body.glow * 0.55 : body.glow * 0.45;
       }
     }
   });
@@ -807,6 +633,24 @@ function Toy({ body, software }: { body: Body; software: boolean }) {
       />
     </group>
   );
+}
+
+const _ndc = new THREE.Vector2();
+const _raycaster = new THREE.Raycaster();
+const _fwd = new THREE.Vector3();
+
+function cameraRay(canvas: HTMLCanvasElement, clientX: number, clientY: number, cam: THREE.Camera) {
+  const rect = canvas.getBoundingClientRect();
+  _ndc.set(((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1, -((clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1);
+  _raycaster.setFromCamera(_ndc, cam);
+  cam.getWorldDirection(_fwd);
+  return {
+    ro: { x: _raycaster.ray.origin.x, y: _raycaster.ray.origin.y, z: _raycaster.ray.origin.z },
+    dx: _raycaster.ray.direction.x,
+    dy: _raycaster.ray.direction.y,
+    dz: _raycaster.ray.direction.z,
+    forward: { x: _fwd.x, y: _fwd.y, z: _fwd.z },
+  };
 }
 
 function Driver({
@@ -828,7 +672,7 @@ function Driver({
   onRev: (rev: number) => void;
   menuRef: MutableRefObject<((id: number, x: number, y: number) => void) | undefined>;
 }) {
-  const { gl, scene } = useThree();
+  const { gl, scene, camera } = useThree();
   const sizeRef = useRef({ width, height });
   const darkRef = useRef(dark);
   const landedRef = useRef(onLanded);
@@ -844,6 +688,7 @@ function Driver({
 
   useEffect(() => {
     const canvas = gl.domElement;
+    const debug = import.meta.env.DEV || new URLSearchParams(window.location.search).has("debug");
     const api = {
       explode() {
         const body = world.bodies.find((item) => !item.hidden && !item.shard && !item.spare);
@@ -881,9 +726,9 @@ function Driver({
       },
       pour() {
         const ball = world.bodies.find((item) => {
-          if (item.hidden || item.shard || item.spare || item.tag !== "sphere") return false;
+          if (item.hidden || item.shard || item.spare) return false;
           const material = item.material;
-          return material === "ice" || material.startsWith("glass") || material.startsWith("jelly");
+          return material === "ice" || (item.tag === "sphere" && (material.startsWith("glass") || material.startsWith("jelly")));
         });
         if (!ball) return null;
         const radius = ball.r * ball.scale;
@@ -902,34 +747,6 @@ function Driver({
           max: Math.max(...radii),
         };
       },
-      through() {
-        const visible = world.bodies.filter((item) => !item.hidden && !item.shard && !item.spare && !item.parked);
-        visible.sort((a, b) => b.r * b.scale - a.r * a.scale);
-        const body = visible[0];
-        if (!body) return "";
-        const door = world.door;
-        const rad = body.r * Math.max(body.scale, 0.4);
-        body.grabbed = false;
-        body.x = door.hingeX + door.width * 0.55;
-        body.y = Math.min(Math.max(rad + 0.02, door.height * 0.42), door.height - rad - 0.02);
-        body.z = door.z - door.depth - rad;
-        body.vx = 0;
-        body.vy = 0;
-        body.vz = -1.4;
-        body.sx = body.sy = body.sz = 0;
-        return body.kind;
-      },
-      tuck() {
-        for (const body of world.bodies) {
-          if (body.hidden || body.spare) continue;
-          body.grabbed = false;
-          body.x *= 0.25;
-          body.y = body.r * Math.max(body.scale, 0.2) + 0.02;
-          body.z = 1.15;
-          body.vx = body.vy = body.vz = 0;
-        }
-        return true;
-      },
       locked: () => sceneLocked(),
       status: () => sceneStatus(),
       surfs: () =>
@@ -941,27 +758,15 @@ function Driver({
             y: +surf.y.toFixed(2),
             z: +surf.z.toFixed(2),
             top: +(surf.y + surf.hy).toFixed(2),
-            vx: +surf.vx.toFixed(2),
-            vz: +surf.vz.toFixed(2),
           })),
       out: () =>
         (world.escaped ?? []).map((body) => ({
           x: +body.x.toFixed(2),
           y: +body.y.toFixed(2),
           z: +body.z.toFixed(2),
-          vx: +body.vx.toFixed(2),
-          vy: +body.vy.toFixed(2),
           r: +body.r.toFixed(3),
-          scale: +body.scale.toFixed(3),
-          waiting: body.waiting ? 1 : 0,
-          color: body.color,
+          kind: body.kind,
         })),
-      mark() {
-        const body = world.escaped?.[0];
-        if (!body) return "";
-        body.color = "#ff2bd6";
-        return body.color;
-      },
       lean(roll: number) {
         tilt.hasGravity = false;
         tilt.device = false;
@@ -972,11 +777,12 @@ function Driver({
         return roll;
       },
     };
-    (window as unknown as { __fallroom?: typeof api }).__fallroom = api;
+    if (debug) (window as unknown as { __fallroom?: typeof api }).__fallroom = api;
+
     const onDown = (event: PointerEvent) => {
       if (grab.current) return;
       audio.unlock();
-      const sight = ray(canvas, event.clientX, event.clientY, world);
+      const sight = cameraRay(canvas, event.clientX, event.clientY, camera);
       const picture = hitPicture(world, sight.ro.x, sight.ro.y, sight.ro.z, sight.dx, sight.dy, sight.dz);
       const body = pick(world, sight.ro.x, sight.ro.y, sight.ro.z, sight.dx, sight.dy, sight.dz);
       let bodyT = Infinity;
@@ -1008,6 +814,8 @@ function Driver({
           lastT: performance.now(),
           u: 0,
           v: 0,
+          du: 0,
+          dv: 0,
           vx: 0,
           vy: 0,
           vz: 0,
@@ -1033,6 +841,8 @@ function Driver({
         lastT: performance.now(),
         u: picture.u,
         v: picture.v,
+        du: 0,
+        dv: 0,
         vx: 0,
         vy: 0,
         vz: 0,
@@ -1042,18 +852,22 @@ function Driver({
       const state = grab.current;
       if (!state || event.pointerId !== state.pointerId) return;
       state.moved = Math.hypot(event.clientX - state.startX, event.clientY - state.startY);
-      if (state.mode === "hold" && state.moved > 26) state.mode = "flick";
+      if (state.mode === "hold" && state.moved > 22) state.mode = "flick";
       if (state.mode !== "flick") return;
-      const sight = ray(canvas, event.clientX, event.clientY, world);
+      const sight = cameraRay(canvas, event.clientX, event.clientY, camera);
       const now = performance.now();
       const span = Math.max(0.016, (now - state.lastT) / 1000);
       if (state.where === "out") {
         const picture = hitPicture(world, sight.ro.x, sight.ro.y, sight.ro.z, sight.dx, sight.dy, sight.dz);
         const toy = (world.escaped ?? []).find((item) => item.i === state.id);
         if (!picture || !toy) return;
-        placeOutside(toy, picture.u, picture.v, cameraAspect());
+        const du = (picture.u - state.u) / span;
+        const dv = (picture.v - state.v) / span;
+        placeOutside(toy, picture.u, picture.v, cameraAspect(), currentSurfaces());
         state.u = picture.u;
         state.v = picture.v;
+        state.du = du;
+        state.dv = dv;
         state.vx = (toy.x - state.lastX) / span;
         state.vy = (toy.y - state.lastY) / span;
         state.vz = (toy.z - state.lastZ) / span;
@@ -1065,7 +879,7 @@ function Driver({
       }
       const body = bodyById(world, state.id);
       if (!body) return;
-      if (state.mode === "flick") body.scale = 1;
+      body.scale = 1;
       const planeN = sight.forward;
       const denom = sight.dx * planeN.x + sight.dy * planeN.y + sight.dz * planeN.z;
       if (Math.abs(denom) < 1e-5) return;
@@ -1094,12 +908,11 @@ function Driver({
         if (!toy) return;
         toy.grabbed = false;
         if (state.mode === "flick") {
-          const speed = Math.hypot(state.vx, state.vy, state.vz);
-          if (speed > 0.4) {
-            const scale = Math.min(speed, 14) / speed;
-            toy.vx = state.vx * scale;
-            toy.vy = state.vy * scale;
-            toy.vz = state.vz * scale;
+          const flick = computeOutsideFlick(state.vx, state.vy, state.vz, state.du, state.dv);
+          if (flick.speed > 0.35) {
+            toy.vx = flick.vx;
+            toy.vy = flick.vy;
+            toy.vz = flick.vz;
           }
         }
         return;
@@ -1134,10 +947,12 @@ function Driver({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       tilt.freeze = false;
-      const hooked = window as unknown as { __fallroom?: typeof api };
-      if (hooked.__fallroom === api) delete hooked.__fallroom;
+      if (debug) {
+        const hooked = window as unknown as { __fallroom?: typeof api };
+        if (hooked.__fallroom === api) delete hooked.__fallroom;
+      }
     };
-  }, [gl, world, menuRef]);
+  }, [camera, gl, world, menuRef]);
 
   const told = useRef(false);
   const frames = useRef(0);
@@ -1172,7 +987,7 @@ function Driver({
     }
     if (holding?.mode === "flick" && holding.where === "out") {
       const toy = (world.escaped ?? []).find((item) => item.i === holding.id);
-      if (toy) placeOutside(toy, holding.u, holding.v, cameraAspect());
+      if (toy) placeOutside(toy, holding.u, holding.v, cameraAspect(), currentSurfaces());
     }
     if (!told.current && world.landed) {
       told.current = true;
@@ -1244,14 +1059,20 @@ function Pendant({ world, dark, software }: { world: World; dark: boolean; softw
     stepPendant(state, gx, gy, gz, drop, dt);
     const bulb = Math.max(0.8, Math.min(room.halfW * 0.85, 1.15));
     const pivot = { x: 0, y: room.height - 0.012, z: Math.min(room.halfD * 0.16, 0.42) };
-    const reach = bouncePendant(state, drop, pivot, {
-      minX: -room.halfW,
-      maxX: room.halfW,
-      minY: 0.04,
-      maxY: room.height - 0.02,
-      minZ: -room.halfD,
-      maxZ: room.halfD,
-    }, 0.42 * bulb);
+    const reach = bouncePendant(
+      state,
+      drop,
+      pivot,
+      {
+        minX: -room.halfW,
+        maxX: room.halfW,
+        minY: 0.04,
+        maxY: room.height - 0.02,
+        minZ: -room.halfD,
+        maxZ: room.halfD,
+      },
+      0.42 * bulb,
+    );
     if (spot.current && aim.current && spot.current.target !== aim.current) spot.current.target = aim.current;
     const root = swing.current;
     if (root) {
@@ -1368,27 +1189,10 @@ function Pendant({ world, dark, software }: { world: World; dark: boolean; softw
   );
 }
 
-function lightToys(
-  ctx: CanvasRenderingContext2D,
-  bodies: { x: number; y: number; z: number; r: number; scale: number; color: string; kind: string }[],
-) {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  if (w < 4 || h < 4 || !bodies.length) return;
-  let frame: ImageData;
-  try {
-    frame = ctx.getImageData(0, 0, w, h);
-  } catch {
-    return;
-  }
-  const src = new Uint8ClampedArray(frame.data);
-  const probe = probeImage(src, w, h);
-  const aspect = w / h;
-  for (const body of bodies) shadeToy(frame.data, src, w, h, aspect, probe, body, projectLens, liveRadius);
-  ctx.putImageData(frame, 0, 0);
-}
-
-/** The door shows the real camera. Toys that have left the room are painted into that picture, where they land. */
+/**
+ * Door portal showing the live camera when active. Uses a direct VideoTexture when no escaped
+ * toys need CPU compositing, and downsamples/throttles to 320px @ ~18fps when compositing escaped toys.
+ */
 function CameraPortal({ world }: { world: World }) {
   const view = useRef<THREE.Mesh>(null);
   const recess = useRef<THREE.Mesh>(null);
@@ -1402,8 +1206,17 @@ function CameraPortal({ world }: { world: World }) {
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
-    return { canvas, tex, ctx: canvas.getContext("2d") };
+    return {
+      canvas,
+      tex,
+      ctx: canvas.getContext("2d", { willReadFrequently: true }),
+      videoTex: null as THREE.VideoTexture | null,
+      videoEl: null as HTMLVideoElement | null,
+      srcBuf: null as Uint8ClampedArray | null,
+      paintedAt: 0,
+    };
   }, []);
+
   useEffect(() => {
     let dead = false;
     void import("@/fidget/survey").then((mod) => {
@@ -1412,6 +1225,7 @@ function CameraPortal({ world }: { world: World }) {
     return () => {
       dead = true;
       board.tex.dispose();
+      board.videoTex?.dispose();
     };
   }, [board]);
 
@@ -1433,17 +1247,7 @@ function CameraPortal({ world }: { world: World }) {
     plane.visible = live;
     hole.visible = !live;
     if (!live || !shot) return;
-    if (board.canvas.width !== shot.videoWidth || board.canvas.height !== shot.videoHeight) {
-      board.canvas.width = shot.videoWidth;
-      board.canvas.height = shot.videoHeight;
-    }
-    board.ctx.drawImage(shot, 0, 0, board.canvas.width, board.canvas.height);
-    lightToys(board.ctx, world.escaped ?? []);
-    board.tex.needsUpdate = true;
-    if (material.map !== board.tex) {
-      material.map = board.tex;
-      material.needsUpdate = true;
-    }
+
     const aspect = shot.videoWidth / shot.videoHeight;
     const frameAspect = width / Math.max(0.05, height);
     let cu = 1;
@@ -1457,8 +1261,61 @@ function CameraPortal({ world }: { world: World }) {
       cv = aspect / frameAspect;
       ov = (1 - cv) * 0.5;
     }
+
+    const escaped = world.escaped ?? [];
+    if (escaped.length === 0) {
+      // Zero-CPU fast path: bind VideoTexture directly
+      if (board.videoEl !== shot) {
+        board.videoTex?.dispose();
+        const vt = new THREE.VideoTexture(shot);
+        vt.colorSpace = THREE.SRGBColorSpace;
+        vt.minFilter = THREE.LinearFilter;
+        vt.magFilter = THREE.LinearFilter;
+        vt.generateMipmaps = false;
+        board.videoTex = vt;
+        board.videoEl = shot;
+      }
+      const vt = board.videoTex!;
+      vt.offset.set(ou, ov);
+      vt.repeat.set(cu, cv);
+      if (material.map !== vt) {
+        material.map = vt;
+        material.needsUpdate = true;
+      }
+      return;
+    }
+
+    const now = performance.now();
+    if (now - board.paintedAt >= 55) {
+      board.paintedAt = now;
+      const maxDim = 320;
+      const cw = aspect >= 1 ? maxDim : Math.max(64, Math.round(maxDim * aspect));
+      const ch = aspect >= 1 ? Math.max(64, Math.round(maxDim / aspect)) : maxDim;
+      if (board.canvas.width !== cw || board.canvas.height !== ch) {
+        board.canvas.width = cw;
+        board.canvas.height = ch;
+      }
+      board.ctx.drawImage(shot, 0, 0, cw, ch);
+      try {
+        const img = board.ctx.getImageData(0, 0, cw, ch);
+        if (!board.srcBuf || board.srcBuf.length !== img.data.length) {
+          board.srcBuf = new Uint8ClampedArray(img.data.length);
+        }
+        board.srcBuf.set(img.data);
+        const probe = probeImage(board.srcBuf, cw, ch);
+        for (const body of escaped) shadeToy(img.data, board.srcBuf, cw, ch, cw / ch, probe, body, projectLens, liveRadius);
+        board.ctx.putImageData(img, 0, 0);
+        board.tex.needsUpdate = true;
+      } catch {
+        // Ignore cross-origin/tainted frames if any
+      }
+    }
     board.tex.offset.set(ou, ov);
     board.tex.repeat.set(cu, cv);
+    if (material.map !== board.tex) {
+      material.map = board.tex;
+      material.needsUpdate = true;
+    }
   });
 
   return (
@@ -1495,19 +1352,44 @@ function SelectRing({ world }: { world: World }) {
   );
 }
 
+/** Zero-allocation O(N) top-3 largest visible body color bleed lights. */
 function PaintBleed({ world }: { world: World }) {
   const a = useRef<THREE.PointLight>(null);
   const b = useRef<THREE.PointLight>(null);
   const c = useRef<THREE.PointLight>(null);
   useFrame(() => {
-    const lights = [a.current, b.current, c.current];
-    const bodies = world.bodies
-      .filter((body) => !body.hidden && !body.spare && body.opacity > 0.2)
-      .sort((p, q) => q.r * q.scale - p.r * p.scale)
-      .slice(0, 3);
-    for (let i = 0; i < lights.length; i++) {
-      const light = lights[i];
-      const body = bodies[i];
+    let b0: Body | null = null;
+    let b1: Body | null = null;
+    let b2: Body | null = null;
+    let s0 = -1;
+    let s1 = -1;
+    let s2 = -1;
+    for (const body of world.bodies) {
+      if (body.hidden || body.spare || body.opacity <= 0.2) continue;
+      const score = body.r * body.scale;
+      if (score > s0) {
+        b2 = b1;
+        s2 = s1;
+        b1 = b0;
+        s1 = s0;
+        b0 = body;
+        s0 = score;
+      } else if (score > s1) {
+        b2 = b1;
+        s2 = s1;
+        b1 = body;
+        s1 = score;
+      } else if (score > s2) {
+        b2 = body;
+        s2 = score;
+      }
+    }
+    const pairs: [THREE.PointLight | null, Body | null][] = [
+      [a.current, b0],
+      [b.current, b1],
+      [c.current, b2],
+    ];
+    for (const [light, body] of pairs) {
       if (!light) continue;
       if (!body) {
         light.intensity = 0;
@@ -1548,7 +1430,11 @@ function Scene({
   onFps: (fps: number) => void;
   menuRef: MutableRefObject<((id: number, x: number, y: number) => void) | undefined>;
 }) {
-  const [rev, setRev] = useState(world.rev);
+  // Single shared wall texture for RoomMesh + BackBoards
+  const wallTex = useMemo(() => wallTexture(dark), [dark]);
+  useEffect(() => () => wallTex.dispose(), [wallTex]);
+  const [, setRev] = useState(world.rev);
+
   return (
     <>
       <color attach="background" args={[dark ? "#070708" : "#f7f4ee"]} />
@@ -1571,12 +1457,10 @@ function Scene({
       />
       <Studio software={software} />
       <Rig world={world} />
-      <RoomMesh world={world} dark={dark} />
+      <RoomMesh world={world} tex={wallTex} />
       <PaintBleed world={world} />
       <Pendant world={world} dark={dark} software={software} />
-      <FarWall world={world} dark={dark} />
-      <Passage world={world} dark={dark} />
-      <BackPassage world={world} dark={dark} />
+      <FarWall world={world} tex={wallTex} />
       <Driver
         world={world}
         dark={dark}
@@ -1589,7 +1473,7 @@ function Scene({
       />
       <CameraPortal world={world} />
       {world.bodies.map((body) => (
-        <Toy key={`${body.i}:${rev}:${body.kind}:${body.tag}:${body.shard ? 1 : 0}`} body={body} software={software} />
+        <Toy key={`${body.i}:${body.kind}:${body.shard ? 1 : 0}`} body={body} software={software} />
       ))}
       <Pool world={world} software={software} />
       <SelectRing world={world} />
@@ -1618,9 +1502,7 @@ export function MeshStage({
   const count = worldRef.current?.bodies.filter((body) => !body.shard && !body.spare).length ?? 0;
   if (!worldRef.current || count < 40) worldRef.current = createWorld(width, height);
   const world = worldRef.current;
-  useEffect(() => {
-    releaseCrowd(world);
-  }, [world]);
+
   return (
     <Canvas
       className="fallroom-canvas"

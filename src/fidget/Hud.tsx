@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Gamepad2, Hand, Info, Keyboard, Link2, Moon, MousePointer2, MoveHorizontal, Smartphone, Sun, Volume2, VolumeX } from "lucide-react";
+import { Gamepad2, Hand, Info, Link2, Moon, MousePointer2, MoveHorizontal, Smartphone, Sun, Volume2, VolumeX } from "lucide-react";
 import { groupConstraints, solveChrome, type Insets } from "@/fidget/gss";
 import type { Tier } from "@/fidget/quality";
 import type { LinkPhase } from "@/fidget/use-link";
@@ -57,7 +57,7 @@ export function Hud({
   onJoin,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const [sheet, setSheet] = useState<"pair" | "control" | null>(null);
+  const [sheet, setSheet] = useState<"pair" | null>(null);
   const [draft, setDraft] = useState("");
   const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const [insets, setInsets] = useState<Insets>({ top: 0, right: 0, bottom: 0, left: 0 });
@@ -158,7 +158,7 @@ export function Hud({
         data-gss="pair"
         style={box(chrome.pair)}
         aria-expanded={sheet !== null}
-        aria-label={host ? "Pair a viewport" : "Pair a viewport"}
+        aria-label={host ? "Pair a phone" : "Pair to a room"}
         onClick={() => {
           setOpen(false);
           onStartPair();
@@ -279,30 +279,18 @@ export function Hud({
               Hold
             </li>
             <li>
-              <Keyboard size={20} />
-              Tab
-            </li>
-            <li>
               <MoveHorizontal size={20} />
               Flick
             </li>
           </ul>
           <p className="fallroom-note">
-            three.js opens first. Pop a glass or jelly ball and its volume falls in as liquid. The surface sloshes with the tilt and settles level, deeper on the low side. GSS is the glass shader of the smaller set.
+            Tilt the room and the space sways opposite your phone. Pop a glass, ice, or jelly ball and its exact volume falls as sloshing liquid. Open Camera to map surfaces around you and drag or flick falling shapes anywhere.
           </p>
           <p className="fallroom-credit">
-            made in SF with {"<3"} by <a href="https://maxi.grok.me" target="_blank" rel="noreferrer">
-                maxi.grok.me
-              </a>{" "}
-              and with{" "}
-              <a
-                href="https://www.gss-lang.dev/"
-                target="_blank"
-                rel="noreferrer"
-                title="GSS — GPU Style Sheets"
-              >
-                GSS
-              </a>
+            made in SF with {"<3"} by{" "}
+            <a href="https://maxi.grok.me" target="_blank" rel="noreferrer">
+              maxi.grok.me
+            </a>
           </p>
         </div>
       ) : null}
@@ -314,11 +302,6 @@ export function Hud({
           </h2>
           <p>
             tier {tier} · {voices} voices · {sampleRate} Hz · alt-click an element
-          </p>
-          <p>
-            <a href="https://www.gss-lang.dev/" target="_blank" rel="noreferrer">
-              gss-lang.dev
-            </a>
           </p>
           {groups.map(([property, rows]) => (
             <section key={property}>

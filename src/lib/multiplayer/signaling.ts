@@ -11,6 +11,9 @@ export type RtcPollResponse = { peers: PeerRow[]; signals: SignalRow[] };
 
 export const PEER_TTL_MS = 30_000;
 export const SIGNAL_TTL_MS = 60_000;
+export const MAX_PEERS = 16;
+export const MAX_SIGNALS = 256;
+export const MAX_BODY_BYTES = 48_000;
 export const ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const KINDS = new Set<SignalKind>(["offer", "answer", "ice"]);
 
@@ -39,6 +42,13 @@ export function pruneRoom(state: RoomState, now = Date.now()) {
     if (now - peer.lastSeen > PEER_TTL_MS) state.peers.delete(id);
   }
   state.signals = state.signals.filter((row) => now - row.createdAt <= SIGNAL_TTL_MS);
+  if (state.signals.length > MAX_SIGNALS) {
+    state.signals.splice(0, state.signals.length - MAX_SIGNALS);
+  }
+}
+
+export function isRoomEmpty(state: RoomState): boolean {
+  return state.peers.size === 0 && state.signals.length === 0;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -76,16 +86,18 @@ function handleGet(state: RoomState, url: URL): Response {
   if (!room || !peer || !Number.isFinite(since) || since < 0) return json({ error: "invalid query" }, 400);
 
   const now = Date.now();
-  if (since === 0 || Math.random() < 0.02) pruneRoom(state, now);
+  pruneRoom(state, now);
+  if (!state.peers.has(peer) && state.peers.size >= MAX_PEERS) {
+    return json({ error: "room full" }, 429);
+  }
   state.peers.set(peer, { id: peer, name, lastSeen: now });
   const signals = state.signals
     .filter((row) => row.to === peer && row.id > since)
     .slice(0, 200)
     .map((row) => ({ id: row.id, from: row.from, kind: row.kind, payload: row.payload }));
   const peers = [...state.peers.values()]
-    .filter((row) => now - row.lastSeen <= PEER_TTL_MS)
     .sort((a, b) => a.id.localeCompare(b.id))
-    .slice(0, 32)
+    .slice(0, MAX_PEERS)
     .map((row) => ({ id: row.id, name: row.name }));
   const body: RtcPollResponse = { peers, signals };
   return json(body);
@@ -94,6 +106,8 @@ function handleGet(state: RoomState, url: URL): Response {
 export function handleRoomPost(state: RoomState, body: unknown): Response {
   if (!body || typeof body !== "object") return json({ error: "invalid request" }, 400);
   const msg = body as Record<string, unknown>;
+  const now = Date.now();
+  pruneRoom(state, now);
   if (msg.op === "signal") {
     const room = parseId(msg.room);
     const from = parseId(msg.from);
@@ -107,10 +121,11 @@ export function handleRoomPost(state: RoomState, body: unknown): Response {
       return json({ error: "invalid request" }, 400);
     }
     if (encoded.length > 32_768) return json({ error: "payload too large" }, 400);
-    const now = Date.now();
-    if (Math.random() < 0.05) pruneRoom(state, now);
     const id = state.nextId++;
     state.signals.push({ id, from, to, kind, payload: msg.payload, createdAt: now });
+    if (state.signals.length > MAX_SIGNALS) {
+      state.signals.splice(0, state.signals.length - MAX_SIGNALS);
+    }
     return json({ ok: true });
   }
   if (msg.op === "leave") {
@@ -118,14 +133,19 @@ export function handleRoomPost(state: RoomState, body: unknown): Response {
     const peer = parseId(msg.peer);
     if (!room || !peer) return json({ error: "invalid request" }, 400);
     state.peers.delete(peer);
+    state.signals = state.signals.filter((row) => row.from !== peer && row.to !== peer);
     return json({ ok: true });
   }
   return json({ error: "invalid request" }, 400);
 }
 
-export async function readJson(request: Request): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
+export async function readJson(request: Request): Promise<{ ok: true; body: unknown; raw: string } | { ok: false; response: Response }> {
   try {
-    return { ok: true, body: await request.json() };
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return { ok: false, response: json({ error: "payload too large" }, 413) };
+    }
+    return { ok: true, body: JSON.parse(raw) as unknown, raw };
   } catch {
     return { ok: false, response: json({ error: "invalid JSON" }, 400) };
   }
